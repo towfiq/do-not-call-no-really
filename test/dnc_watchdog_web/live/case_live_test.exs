@@ -212,6 +212,33 @@ defmodule DncWatchdogWeb.CaseLiveTest do
       assert html =~ case.status
     end
 
+    test "offers a Safari reinstall when the browser helper is missing", %{
+      conn: conn,
+      case: case
+    } do
+      {:ok, view, html} = live(conn, ~p"/cases/#{case}")
+      # Nothing either way until the browser has had a chance to report.
+      refute html =~ "Browser helper not detected"
+      refute html =~ "Browser helper connected"
+
+      html =
+        view
+        |> element("#mail-tracking-section")
+        |> render_hook("usps_helper_status", %{"available" => false})
+
+      assert html =~ "Browser helper not detected"
+      assert html =~ "Reinstall Safari helper"
+      assert has_element?(view, "button[phx-click='open_safari_helper']")
+
+      html =
+        view
+        |> element("#mail-tracking-section")
+        |> render_hook("usps_helper_status", %{"available" => true})
+
+      assert html =~ "Browser helper connected"
+      refute html =~ "Reinstall Safari helper"
+    end
+
     test "displays communications with case link", %{conn: conn, case: case} do
       {:ok, _show_live, html} = live(conn, ~p"/cases/#{case}")
 

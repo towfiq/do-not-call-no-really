@@ -26,6 +26,7 @@ defmodule DncWatchdogWeb.CaseLive.Show do
      |> assign(:hide_contacts, true)
      |> assign(:usps_tracking_configured, Enforcement.usps_tracking_configured?())
      |> assign(:usps_helper_available, false)
+     |> assign(:usps_helper_checked, false)
      |> assign(:usps_helper_timer, nil)
      |> assign(:mail_tracking_refreshing, false)
      |> assign(:mail_tracking_progress, nil)
@@ -397,7 +398,18 @@ defmodule DncWatchdogWeb.CaseLive.Show do
 
   def handle_event("usps_helper_status", params, socket) do
     available = params["available"] in [true, "true"]
-    {:noreply, assign(socket, :usps_helper_available, available)}
+
+    {:noreply,
+     socket
+     |> assign(:usps_helper_available, available)
+     |> assign(:usps_helper_checked, true)}
+  end
+
+  def handle_event("open_safari_helper", _, socket) do
+    case Enforcement.open_safari_helper() do
+      {:ok, message} -> {:noreply, put_flash(socket, :info, message)}
+      {:error, message} -> {:noreply, put_flash(socket, :error, message)}
+    end
   end
 
   def handle_event("open_efile_helper", _, socket) do
@@ -473,6 +485,33 @@ defmodule DncWatchdogWeb.CaseLive.Show do
      |> assign(:mail_tracking_refreshing, false)
      |> assign(:mail_tracking_previous_step, nil)
      |> finish_mail_tracking_progress(:error, "Could not refresh tracking status")}
+  end
+
+  attr :available, :boolean, required: true
+  attr :checked, :boolean, required: true
+
+  # Safari drops its extension after rebuilds and some restarts, so offer the
+  # fix where the missing helper is noticed instead of only on Settings.
+  defp helper_status(assigns) do
+    ~H"""
+    <p :if={@available} class="mt-1 text-sm font-medium text-emerald-700">
+      Browser helper connected
+    </p>
+    <div
+      :if={@checked and not @available}
+      class="mt-2 flex flex-wrap items-center gap-2 text-sm text-amber-700"
+    >
+      <span class="font-medium">Browser helper not detected.</span>
+      <button
+        type="button"
+        phx-click="open_safari_helper"
+        class="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 font-medium hover:bg-amber-100"
+      >
+        Reinstall Safari helper
+      </button>
+      <.link navigate={~p"/settings"} class="underline">Chrome setup</.link>
+    </div>
+    """
   end
 
   defp refresh_mail_tracking_safely(case_id, parent) do

@@ -30,6 +30,11 @@ const UspsHelper = {
     this._onHelperReady = () => this.pushEvent("usps_helper_status", {available: true})
     window.addEventListener("dnc-usps-helper-ready", this._onHelperReady)
     if (helperInstalled()) this._onHelperReady()
+    // The flag script can land after mount, so give it a moment before saying
+    // the helper is missing.
+    this._missingTimer = setTimeout(() => {
+      if (!helperInstalled()) this.pushEvent("usps_helper_status", {available: false})
+    }, 1500)
 
     this.handleEvent("open_usps_helper", ({url, tracking_number}) => {
       window.dispatchEvent(
@@ -60,6 +65,7 @@ const UspsHelper = {
     })
   },
   destroyed() {
+    clearTimeout(this._missingTimer)
     window.removeEventListener("dnc-usps-helper-ready", this._onHelperReady)
     window.removeEventListener("dnc-efile-helper-error", this._onHelperError)
   }

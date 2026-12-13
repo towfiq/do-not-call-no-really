@@ -32,6 +32,28 @@ defmodule DncWatchdog.Enforcement.UspsBrowserHelper do
   def safari_helper_app, do: "/Applications/DNCWatchdogUspsHelper.app"
 
   @doc """
+  Opens the installed Safari helper app so Safari re-registers its extension.
+  Safari drops the extension after rebuilds and some restarts; reopening the
+  app is the only way to bring it back.
+  """
+  def open_safari_helper do
+    path = safari_helper_app()
+
+    cond do
+      not File.dir?(path) ->
+        {:error,
+         "The Safari helper app is not installed yet. From the project folder, run mix dnc.build_safari_helper."}
+
+      match?({_, 0}, System.cmd("open", [path], stderr_to_stdout: true)) ->
+        {:ok,
+         "Opened DNC Watchdog Helper. In its window, click “Quit and Open Safari Extensions Preferences…”, then turn the extension on and reload this page."}
+
+      true ->
+        {:error, "Could not open #{path}."}
+    end
+  end
+
+  @doc """
   Path to the Safari helper Xcode project.
   """
   def safari_xcode_project do

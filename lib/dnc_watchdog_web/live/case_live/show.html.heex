@@ -320,9 +320,7 @@
         Sign in with your Tyler Technologies account at california.tylertech.cloud. Tyler runs the official Santa Clara portal: court fees plus the statewide technology fee, with no extra provider markup. Odyssey is the court's own case system — you never log into that.
         The Chrome or Safari helper fills location, parties, and filing description, attaches the filled court forms, then stops at review so you submit yourself.
       </p>
-      <p :if={@usps_helper_available} class="mt-1 text-sm font-medium text-emerald-700">
-        Browser helper connected
-      </p>
+      <.helper_status available={@usps_helper_available} checked={@usps_helper_checked} />
     </div>
     <.button type="button" phx-click="open_efile_helper">
       Fill eFileCA form
@@ -451,9 +449,7 @@
           Install Google Chrome or Chromium for PDF export and optional headless fallback.
         <% end %>
       </p>
-      <p :if={@usps_helper_available} class="mt-1 text-sm font-medium text-emerald-700">
-        Browser helper connected
-      </p>
+      <.helper_status available={@usps_helper_available} checked={@usps_helper_checked} />
     </div>
     <%= if @case.mail_tracking_number not in [nil, ""] do %>
       <.mail_delivery_badge status={@case.mail_delivery_status || "pending"} />

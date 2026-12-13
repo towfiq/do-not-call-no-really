@@ -1402,6 +1402,7 @@ defmodule DncWatchdog.Enforcement do
 
   def chrome_extension_dir, do: UspsBrowserHelper.extension_dir()
   def safari_helper_app, do: UspsBrowserHelper.safari_helper_app()
+  def open_safari_helper, do: UspsBrowserHelper.open_safari_helper()
   def safari_xcode_project, do: UspsBrowserHelper.safari_xcode_project()
 
   def usps_tracking_configured?, do: UspsTracking.configured?()
