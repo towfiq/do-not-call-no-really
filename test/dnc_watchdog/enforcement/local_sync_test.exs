@@ -10,9 +10,19 @@ defmodule DncWatchdog.Enforcement.LocalSyncTest do
     dir = SqliteFixtures.temp_dir!()
     on_exit(fn -> File.rm_rf(dir) end)
 
+    # Relative to now so the rows stay inside the 180-day lookback below.
+    recent =
+      DateTime.utc_now()
+      |> DateTime.add(-30 * 24 * 3600, :second)
+      |> DateTime.truncate(:second)
+
     %{
-      messages_db: SqliteFixtures.create_messages_db(Path.join(dir, "chat.db")),
-      calls_db: SqliteFixtures.create_call_history_db(Path.join(dir, "calls.storedata")),
+      messages_db:
+        SqliteFixtures.create_messages_db(Path.join(dir, "chat.db"), incoming_date: recent),
+      calls_db:
+        SqliteFixtures.create_call_history_db(Path.join(dir, "calls.storedata"),
+          call_date: recent
+        ),
       contacts_db: SqliteFixtures.create_contacts_db(Path.join(dir, "AddressBook.sqlitedb"), [])
     }
   end
