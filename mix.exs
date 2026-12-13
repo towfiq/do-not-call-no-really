@@ -7,6 +7,7 @@ defmodule DncWatchdog.MixProject do
       version: "0.1.0",
       elixir: "~> 1.14",
       elixirc_paths: elixirc_paths(Mix.env()),
+      elixirc_options: [warnings_as_errors: true],
       start_permanent: Mix.env() == :prod,
       compilers: [:boundary] ++ Mix.compilers(),
       boundary: [
@@ -120,7 +121,9 @@ defmodule DncWatchdog.MixProject do
       setup: ["deps.get", "ecto.setup", "assets.setup", "assets.build"],
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
-      test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
+      # Boundary and test files do not use the Elixir compiler's project options.
+      "compile.boundary": ["compile.boundary --warnings-as-errors"],
+      test: ["ecto.create --quiet", "ecto.migrate --quiet", "test --warnings-as-errors"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["tailwind dnc_watchdog", "esbuild dnc_watchdog"],
       "assets.deploy": [
@@ -129,7 +132,6 @@ defmodule DncWatchdog.MixProject do
         "phx.digest"
       ],
       "quality.check": [
-        "compile.boundary --warnings-as-errors",
         "compile --warnings-as-errors",
         "format --check-formatted",
         "credo --min-priority high",

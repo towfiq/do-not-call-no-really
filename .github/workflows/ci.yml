@@ -34,9 +34,7 @@ jobs:
       - run: mix local.hex --force
       - run: mix local.rebar --force
       - run: mix deps.get
-      # Boundary stays outside quality.check so local runs stay fast.
-      - run: mix compile.boundary --warnings-as-errors
-      # Matches `mix quality.check`: compile, format, credo, sobelow, deps.audit, test.
+      # Compile (including Boundary) and test with warnings as errors.
       - run: mix quality.check
       # PLT is cached under priv/plts; first CI run is slower.
       - run: mix quality.dialyzer
