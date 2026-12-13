@@ -5,6 +5,189 @@ defmodule DncWatchdogWeb.CommunicationLiveTest do
   import DncWatchdog.EnforcementFixtures
 
   alias DncWatchdog.Enforcement
+  alias DncWatchdog.Enforcement.ContactCache
+  alias DncWatchdog.Enforcement.ContactFilter
+
+  test "pending review filters spam, known contacts and reviewed items, then advances after triage",
+       %{conn: conn} do
+    original = :sys.get_state(ContactCache)
+    on_exit(fn -> :sys.replace_state(ContactCache, fn _ -> original end) end)
+    set = %{ContactFilter.empty_set() | phones: MapSet.new(["8005550123"])}
+    :sys.replace_state(ContactCache, &%{&1 | set: set})
+
+    text = communication_fixture(%{body: "waiting text"})
+
+    call =
+      communication_fixture(%{
+        channel: "call",
+        direction: "outgoing",
+        to_number: text.from_number,
+        duration_seconds: 45
+      })
+
+    communication_fixture(%{from_number: "8005550123", body: "known contact"})
+    communication_fixture(%{spam: true, body: "spam message"})
+
+    for status <- ~w(violation exempt excluded) do
+      communication_fixture(%{violation_status: status, body: "already #{status}"})
+    end
+
+    {:ok, view, _html} = live(conn, ~p"/communications?review=pending")
+
+    assert has_element?(view, "#review-pending[aria-current=page]")
+    assert has_element?(view, "#communications-count", "2 shown of 7 total")
+    assert has_element?(view, "#comm-#{text.id}", "waiting text")
+    assert has_element?(view, "#comm-#{call.id}", "Call (45s)")
+    refute has_element?(view, "#inbox-thread-8005550123")
+    refute has_element?(view, "#display-filters", "Include spam")
+    refute has_element?(view, "#display-filters", "Violations only")
+
+    view |> element("#violation-#{text.id}") |> render_click()
+    refute has_element?(view, "#comm-#{text.id}")
+    assert has_element?(view, "#communications-count", "1 shown of 7 total")
+
+    view |> element("#spam-#{call.id}") |> render_click()
+    assert has_element?(view, "#communications-empty", "No pending items")
+
+    view
+    |> form("#display-filters", filters: %{include_contacts: "true"})
+    |> render_change()
+
+    assert has_element?(view, "#inbox-thread-8005550123", "known contact")
+    assert has_element?(view, "#communications-count", "1 shown of 7 total")
+  end
+
+  test "immediate filters and queue changes preserve deep links and restore inbox options",
+       %{conn: conn} do
+    for n <- 1..2 do
+      communication_fixture(%{body: "offer pending #{n}"})
+      communication_fixture(%{body: "offer reviewed #{n}", violation_status: "violation"})
+    end
+
+    params = %{
+      "review" => "pending",
+      "workflow" => "triage",
+      "q" => "offer",
+      "include_contacts" => "true",
+      "include_excluded" => "true",
+      "violations_only" => "true",
+      "peer" => "8001234567",
+      "sort" => "communications",
+      "dir" => "asc",
+      "source" => "dashboard"
+    }
+
+    {:ok, view, _html} = live(conn, ~p"/communications?#{params}")
+
+    assert has_element?(
+             view,
+             "#display-filters[phx-change=apply_filters][phx-submit=apply_filters]"
+           )
+
+    view
+    |> form("#display-filters", filters: %{group_by_sender: "false", min_comms: "2"})
+    |> render_change()
+
+    expected = Map.merge(params, %{"group_by_sender" => "false", "min_comms" => "2"})
+    assert patch_query(view) == expected
+    assert has_element?(view, "#communications-flat", "offer pending")
+    refute has_element?(view, "#communications-flat", "offer reviewed")
+
+    view |> element("#review-all") |> render_click()
+    assert patch_query(view) == Map.delete(expected, "review")
+    refute has_element?(view, "#communications-flat", "offer pending")
+    assert has_element?(view, "#communications-flat", "offer reviewed")
+
+    view |> element("#reset-communications") |> render_click()
+    assert_patch(view, ~p"/communications")
+    assert has_element?(view, "#inbox-detail", "offer pending")
+    assert has_element?(view, "#inbox-detail", "offer reviewed")
+    refute has_element?(view, "#reset-communications")
+  end
+
+  test "clearing a search retains pending review, and returning to Inbox lets you reopen an item",
+       %{conn: conn} do
+    comm = communication_fixture(%{body: "original", violation_status: "violation"})
+    communication_fixture(%{body: "waiting"})
+    {:ok, view, _html} = live(conn, ~p"/communications?review=pending&q=missing")
+
+    assert has_element?(view, "#communications-empty", "No matches")
+    view |> element("#clear-communications-search") |> render_click()
+    assert_patch(view, ~p"/communications?review=pending")
+    assert has_element?(view, "#inbox-detail", "waiting")
+    refute has_element?(view, "#comm-#{comm.id}")
+
+    view |> element("#review-all") |> render_click()
+    assert_patch(view, ~p"/communications")
+    view |> element("#violation-#{comm.id}", "Mark pending") |> render_click()
+    assert Enforcement.get_communication!(comm.id).violation_status == "pending"
+
+    view |> element("#review-pending") |> render_click()
+    assert has_element?(view, "#comm-#{comm.id}", "original")
+  end
+
+  test "selecting, searching and sorting keep the active sender and review queue", %{conn: conn} do
+    communication_fixture(%{from_number: "8005550100", body: "offer one"})
+    second = communication_fixture(%{from_number: "8005550101", body: "offer two"})
+
+    {:ok, view, _html} = live(conn, ~p"/communications?review=pending&peer=8005550100")
+
+    view |> element("#inbox-thread-8005550101") |> render_click()
+    assert patch_query(view) == %{"review" => "pending", "peer" => "8005550101"}
+    assert has_element?(view, "#inbox-thread-8005550101[aria-current=true]")
+    assert has_element?(view, "#inbox-detail #comm-#{second.id}")
+
+    view |> form("#communications-search", q: "offer") |> render_change()
+    params = %{"q" => "offer", "review" => "pending", "peer" => "8005550101"}
+    assert patch_query(view) == params
+
+    view |> element("#sort-inbox-communications") |> render_click()
+    assert patch_query(view) == Map.put(params, "sort", "communications")
+    assert has_element?(view, "#inbox-detail #comm-#{second.id}")
+  end
+
+  test "a thread has one confirmed sender action and one link per shared case", %{conn: conn} do
+    linked = case_fixture()
+    first = communication_fixture(%{case_id: linked.id, body: "first"})
+    second = communication_fixture(%{case_id: linked.id, body: "second"})
+
+    {:ok, view, html} = live(conn, ~p"/communications")
+    doc = Floki.parse_document!(html)
+
+    assert [_] = Floki.find(doc, "#inbox-detail [phx-click=exclude_sender][data-confirm]")
+    assert [_] = Floki.find(doc, "#inbox-detail a[href='/cases/#{linked.id}']")
+    refute has_element?(view, ".inbox-message-card [phx-click=exclude_sender]")
+
+    for comm <- [first, second] do
+      assert has_element?(view, "#comm-#{comm.id} #spam-#{comm.id}")
+      assert has_element?(view, "#comm-#{comm.id} #violation-#{comm.id}")
+    end
+  end
+
+  test "distinct email peers in a single thread keep separate, clearly scoped exclusions",
+       %{conn: conn} do
+    first = communication_fixture(%{from_number: "first@example.com"})
+    second = communication_fixture(%{from_number: "second@example.com"})
+    {:ok, view, _html} = live(conn, ~p"/communications")
+
+    refute has_element?(view, ".inbox-detail-header [phx-click=exclude_sender]")
+
+    for comm <- [first, second] do
+      assert has_element?(view, "#comm-#{comm.id}", comm.from_number)
+      assert has_element?(view, "#comm-#{comm.id} #exclude-sender-#{comm.id}")
+      assert has_element?(view, "#comm-#{comm.id} a[href='/cases/#{comm.case_id}']")
+    end
+  end
+
+  test "sync is available on first use and diagnostics require an explicit number", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/communications")
+    assert has_element?(view, "#communications-empty", "No messages or calls yet")
+    assert has_element?(view, "#sync-lookback-form button", "Sync from Mac")
+    assert has_element?(view, "details #probe-call-history button", "Probe Call History")
+
+    view |> form("#probe-call-history", phone: "  ") |> render_submit()
+    assert render(view) =~ "Enter a phone number"
+  end
 
   test "grouped view titles sender peer not linked case name", %{conn: conn} do
     case = case_fixture(%{company_name: "Caller 4159719595"})
@@ -17,11 +200,11 @@ defmodule DncWatchdogWeb.CommunicationLiveTest do
       violation_status: "pending"
     })
 
-    {:ok, _view, html} = live(conn, ~p"/communications")
+    {:ok, view, html} = live(conn, ~p"/communications")
 
     assert html =~ "639283296146"
     assert html =~ "Caller 4159719595"
-    refute html =~ ~r/<h2[^>]*>Caller 4159719595<\/h2>/
+    refute has_element?(view, "#inbox-detail-title", "Caller 4159719595")
   end
 
   test "inbox titles a sender with the synced contact name", %{conn: conn} do
@@ -35,9 +218,9 @@ defmodule DncWatchdogWeb.CommunicationLiveTest do
       violation_status: "pending"
     })
 
-    {:ok, _view, html} = live(conn, ~p"/communications")
+    {:ok, view, html} = live(conn, ~p"/communications")
 
-    assert html =~ ~r/<h2[^>]*>Spam DNC Caller Inc<\/h2>/
+    assert has_element?(view, "#inbox-detail-title", "Spam DNC Caller Inc")
     assert html =~ "8005551212"
     assert html =~ "named contact sync"
   end
@@ -233,6 +416,7 @@ defmodule DncWatchdogWeb.CommunicationLiveTest do
     first =
       communication_fixture(%{
         from_number: "8001112222",
+        timestamp: ~N[2026-05-21 09:14:00],
         violation_status: "pending",
         body: "spam 1"
       })
@@ -387,5 +571,9 @@ defmodule DncWatchdogWeb.CommunicationLiveTest do
     {:ok, _view, html} = live(conn, ~p"/communications?q=tina")
 
     assert html =~ "Tina with Sandium"
+  end
+
+  defp patch_query(view) do
+    view |> assert_patch() |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
   end
 end

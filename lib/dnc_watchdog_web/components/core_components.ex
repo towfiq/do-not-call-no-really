@@ -37,6 +37,7 @@ defmodule DncWatchdogWeb.CoreComponents do
 
   """
   attr :id, :string, required: true
+  attr :label, :string, default: "Dialog"
   attr :show, :boolean, default: false
   attr :on_cancel, JS, default: %JS{}
   slot :inner_block, required: true
@@ -53,8 +54,7 @@ defmodule DncWatchdogWeb.CoreComponents do
       <div id={"#{@id}-bg"} class="bg-zinc-50/90 fixed inset-0 transition-opacity" aria-hidden="true" />
       <div
         class="fixed inset-0 overflow-y-auto"
-        aria-labelledby={"#{@id}-title"}
-        aria-describedby={"#{@id}-description"}
+        aria-label={@label}
         role="dialog"
         aria-modal="true"
         tabindex="0"
@@ -66,13 +66,13 @@ defmodule DncWatchdogWeb.CoreComponents do
               phx-window-keydown={JS.exec("data-cancel", to: "##{@id}")}
               phx-key="escape"
               phx-click-away={JS.exec("data-cancel", to: "##{@id}")}
-              class="shadow-zinc-700/10 ring-zinc-700/10 relative hidden rounded-2xl bg-white p-14 shadow-lg ring-1 transition"
+              class="shadow-zinc-700/10 ring-zinc-700/10 relative hidden rounded-2xl bg-white p-5 sm:p-8 shadow-lg ring-1 transition"
             >
               <div class="absolute top-6 right-5">
                 <button
                   phx-click={JS.exec("data-cancel", to: "##{@id}")}
                   type="button"
-                  class="-m-3 flex-none p-3 opacity-20 hover:opacity-40"
+                  class="-m-2 flex-none rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                   aria-label={gettext("close")}
                 >
                   <.icon name="hero-x-mark-solid" class="h-5 w-5" />
@@ -115,7 +115,7 @@ defmodule DncWatchdogWeb.CoreComponents do
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
       class={[
-        "fixed top-2 right-2 mr-2 w-80 sm:w-96 z-50 rounded-lg p-3 ring-1",
+        "fixed bottom-4 right-4 w-[calc(100%-2rem)] sm:w-96 z-50 rounded-lg p-3 pr-10 shadow-lg ring-1",
         @kind == :info && "bg-emerald-50 text-emerald-800 ring-emerald-500 fill-cyan-900",
         @kind == :error && "bg-rose-50 text-rose-900 shadow-md ring-rose-500 fill-rose-900"
       ]}
@@ -126,7 +126,7 @@ defmodule DncWatchdogWeb.CoreComponents do
         <.icon :if={@kind == :error} name="hero-exclamation-circle-mini" class="h-4 w-4" />
         {@title}
       </p>
-      <p class="mt-2 text-sm leading-5">{msg}</p>
+      <p class={["break-words text-sm leading-5", @title && "mt-2"]}>{msg}</p>
       <button type="button" class="group absolute top-1 right-1 p-2" aria-label={gettext("close")}>
         <.icon name="hero-x-mark-solid" class="h-5 w-5 opacity-40 group-hover:opacity-70" />
       </button>
@@ -147,8 +147,8 @@ defmodule DncWatchdogWeb.CoreComponents do
   def flash_group(assigns) do
     ~H"""
     <div id={@id}>
-      <.flash kind={:info} title={gettext("Success!")} flash={@flash} />
-      <.flash kind={:error} title={gettext("Error!")} flash={@flash} />
+      <.flash kind={:info} flash={@flash} />
+      <.flash kind={:error} flash={@flash} />
       <.flash
         id="client-error"
         kind={:error}
@@ -202,9 +202,12 @@ defmodule DncWatchdogWeb.CoreComponents do
   def simple_form(assigns) do
     ~H"""
     <.form :let={f} for={@for} as={@as} {@rest}>
-      <div class="mt-10 space-y-8 bg-white">
+      <div class="space-y-4">
         {render_slot(@inner_block, f)}
-        <div :for={action <- @actions} class="mt-2 flex items-center justify-between gap-6">
+        <div
+          :for={action <- @actions}
+          class="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4"
+        >
           {render_slot(action, f)}
         </div>
       </div>
@@ -231,7 +234,8 @@ defmodule DncWatchdogWeb.CoreComponents do
     <button
       type={@type}
       class={[
-        "phx-submit-loading:opacity-75 btn-primary",
+        "phx-submit-loading:opacity-75",
+        !String.contains?(@class || "", "btn-") && "btn-primary",
         @class
       ]}
       {@rest}
@@ -432,14 +436,16 @@ defmodule DncWatchdogWeb.CoreComponents do
       @class
     ]}>
       <div class="min-w-0">
-        <h1 class="text-2xl font-semibold tracking-tight text-slate-900">
+        <h1 class="break-words text-2xl font-semibold tracking-tight text-slate-900">
           {render_slot(@inner_block)}
         </h1>
         <p :if={@subtitle != []} class="mt-1 text-sm text-slate-500">
           {render_slot(@subtitle)}
         </p>
       </div>
-      <div :if={@actions != []} class="page-header-actions shrink-0">{render_slot(@actions)}</div>
+      <div :if={@actions != []} class="page-header-actions min-w-0 max-w-full">
+        {render_slot(@actions)}
+      </div>
     </header>
     """
   end
@@ -486,7 +492,7 @@ defmodule DncWatchdogWeb.CoreComponents do
     ~H"""
     <div class="data-table-wrap">
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[48rem]">
+        <table class="w-full">
           <thead>
             <tr>
               <th
@@ -528,6 +534,7 @@ defmodule DncWatchdogWeb.CoreComponents do
             >
               <td
                 :for={{col, i} <- Enum.with_index(@col)}
+                data-label={col[:label]}
                 phx-click={@row_click && @row_click.(row)}
                 class="px-4 py-3 align-top"
               >

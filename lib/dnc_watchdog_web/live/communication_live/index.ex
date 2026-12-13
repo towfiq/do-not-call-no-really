@@ -6,84 +6,90 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
   alias DncWatchdogWeb.CommunicationCount
   alias DncWatchdogWeb.FilterParams
 
+  @filter_keys ~w(violations_only include_excluded include_spam include_contacts group_by_sender workflow min_comms)
+  @query_defaults %{
+    "violations_only" => "false",
+    "include_excluded" => "false",
+    "include_contacts" => "false",
+    "include_spam" => "true",
+    "group_by_sender" => "true",
+    "workflow" => "all",
+    "dir" => "desc"
+  }
+
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
      assign(socket,
-       violations_only: false,
-       hide_excluded: true,
-       hide_spam: false,
-       hide_contacts: true,
-       group_by_sender: true,
-       workflow_phase: "all",
-       search_query: "",
-       min_comms: nil,
-       sort_by: nil,
-       sort_dir: :desc,
-       filtered_count: 0,
-       total_count: 0,
-       communications: [],
-       communication_groups: [],
-       selected_peer: nil,
-       selected_group: nil,
        sync_lookback_days: nil,
        sync_include_contacts: false,
        local_sync_state: DncWatchdog.Enforcement.LocalSync.get_state(),
-       local_syncing: false
+       local_syncing: false,
+       probing: false
      )}
   end
 
   @impl true
   def handle_params(params, _url, socket) do
-    socket =
-      socket
-      |> assign(:workflow_phase, FilterParams.parse_workflow(params))
-      |> assign(:search_query, FilterParams.parse_search(params))
-      |> assign_optional_filters(params)
-      |> FilterParams.assign_count_sort(params)
-      |> assign(:selected_peer, FilterParams.parse_peer(params) || socket.assigns[:selected_peer])
-      |> assign_index_path()
-      |> reload_communications()
+    previous = socket.assigns[:params]
+    socket = assign(socket, :params, params)
 
-    {:noreply, socket}
+    # A thread switch changes the deep link, not the underlying result set.
+    if previous && Map.delete(params, "peer") == Map.delete(previous, "peer") do
+      {peer, group} =
+        select_group(FilterParams.parse_peer(params), socket.assigns.communication_groups)
+
+      {:noreply, assign(socket, selected_peer: peer, selected_group: group)}
+    else
+      {:noreply, load_filters(socket, params)}
+    end
+  end
+
+  defp load_filters(socket, params) do
+    filters = Map.merge(@query_defaults, params)
+
+    socket
+    |> assign(:pending_only, params["review"] == "pending")
+    |> assign(
+      :page_title,
+      if(params["review"] == "pending", do: "Pending review", else: "Messages & Calls")
+    )
+    |> assign(:violations_only, FilterParams.parse_optional_bool(filters, "violations_only"))
+    |> assign(:hide_excluded, !FilterParams.parse_optional_bool(filters, "include_excluded"))
+    |> assign(:hide_contacts, !FilterParams.parse_optional_bool(filters, "include_contacts"))
+    |> assign(:hide_spam, !FilterParams.parse_optional_bool(filters, "include_spam"))
+    |> assign(:group_by_sender, FilterParams.parse_optional_bool(filters, "group_by_sender"))
+    |> assign(:workflow_phase, FilterParams.parse_workflow(params))
+    |> assign(:search_query, FilterParams.parse_search(params))
+    |> FilterParams.assign_count_sort(params)
+    |> assign(:selected_peer, FilterParams.parse_peer(params))
+    |> reload_communications()
   end
 
   @impl true
   def handle_event("search", %{"q" => query}, socket) do
-    {:noreply, push_patch(socket, to: communications_path(socket, search: query))}
+    path = communications_path(socket.assigns.params, %{"q" => String.trim(query)})
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   @impl true
   def handle_event("set_workflow_filter", %{"workflow" => phase}, socket) do
-    {:noreply, push_patch(socket, to: communications_path(socket, workflow: phase))}
+    path = communications_path(socket.assigns.params, %{"workflow" => phase})
+    {:noreply, push_patch(socket, to: path)}
   end
 
   def handle_event("sort", %{"key" => key}, socket) do
     {sort_by, sort_dir} =
       FilterParams.next_sort(socket.assigns.sort_by, socket.assigns.sort_dir, key)
 
-    {:noreply,
-     push_patch(socket, to: communications_path(socket, sort_by: sort_by, sort_dir: sort_dir))}
+    changes = %{"sort" => sort_by, "dir" => to_string(sort_dir)}
+    {:noreply, push_patch(socket, to: communications_path(socket.assigns.params, changes))}
   end
 
   @impl true
   def handle_event("apply_filters", %{"filters" => filters}, socket) do
-    workflow = Map.get(filters, "workflow", socket.assigns.workflow_phase)
-    min_comms = FilterParams.parse_min_comms(filters)
-
-    socket =
-      socket
-      |> assign(:violations_only, FilterParams.filter_checked?(filters, "violations_only"))
-      |> assign(:hide_excluded, !FilterParams.filter_checked?(filters, "include_excluded"))
-      |> assign(:hide_spam, !FilterParams.filter_checked?(filters, "include_spam"))
-      |> assign(:hide_contacts, !FilterParams.filter_checked?(filters, "include_contacts"))
-      |> assign(:group_by_sender, FilterParams.filter_checked?(filters, "group_by_sender"))
-      |> assign(:min_comms, min_comms)
-
-    {:noreply,
-     push_patch(socket,
-       to: communications_path(socket, workflow: workflow, min_comms: min_comms)
-     )}
+    path = communications_path(socket.assigns.params, Map.take(filters, @filter_keys))
+    {:noreply, push_patch(socket, to: path)}
   end
 
   def handle_event("set_violation_status", %{"id" => id, "status" => status}, socket) do
@@ -140,12 +146,8 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
   end
 
   def handle_event("select_thread", %{"peer" => peer}, socket) do
-    group = Enum.find(socket.assigns.communication_groups, &(&1.peer == peer))
-
-    {:noreply,
-     socket
-     |> assign(:selected_peer, peer)
-     |> assign(:selected_group, group)}
+    path = communications_path(socket.assigns.params, %{"peer" => peer})
+    {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
   def handle_event("set_sync_options", params, socket) do
@@ -158,7 +160,7 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
   end
 
   def handle_event("sync_local", params, socket) do
-    if socket.assigns.local_syncing do
+    if socket.assigns.local_syncing or socket.assigns.probing do
       {:noreply, socket}
     else
       parent = self()
@@ -184,17 +186,24 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
       |> to_string()
       |> String.trim()
 
-    phone = if phone == "", do: "4158535343", else: phone
+    cond do
+      socket.assigns.probing or socket.assigns.local_syncing ->
+        {:noreply, socket}
 
-    parent = self()
+      DncWatchdog.Enforcement.Phone.normalize(phone) == "" ->
+        {:noreply, put_flash(socket, :error, "Enter a phone number to check Call History.")}
 
-    {:noreply,
-     socket
-     |> assign(:local_syncing, true)
-     |> start_async(:probe_call_history, fn ->
-       allow_repo_sandbox(parent)
-       DncWatchdog.Enforcement.Local.CallHistory.probe(phone, lookback_days: 30)
-     end)}
+      true ->
+        parent = self()
+
+        {:noreply,
+         socket
+         |> assign(:probing, true)
+         |> start_async(:probe_call_history, fn ->
+           allow_repo_sandbox(parent)
+           DncWatchdog.Enforcement.Local.CallHistory.probe(phone, lookback_days: 30)
+         end)}
+    end
   end
 
   @impl true
@@ -234,21 +243,21 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
   def handle_async(:probe_call_history, {:ok, {:ok, report}}, socket) do
     {:noreply,
      socket
-     |> assign(:local_syncing, false)
+     |> assign(:probing, false)
      |> put_flash(:info, report)}
   end
 
   def handle_async(:probe_call_history, {:ok, {:error, reason}}, socket) do
     {:noreply,
      socket
-     |> assign(:local_syncing, false)
+     |> assign(:probing, false)
      |> put_flash(:error, "Call History probe failed: #{reason}")}
   end
 
   def handle_async(:probe_call_history, {:exit, reason}, socket) do
     {:noreply,
      socket
-     |> assign(:local_syncing, false)
+     |> assign(:probing, false)
      |> put_flash(:error, "Call History probe failed: #{inspect(reason)}")}
   end
 
@@ -298,7 +307,7 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
   defp reload_communications(socket) do
     opts = list_opts(socket) |> maybe_put_contact_set()
     communications = Enforcement.list_communications(opts)
-    total = Enforcement.count_communications([])
+    total = Enforcement.count_communications(hide_excluded: false)
     socket = present_communications(socket, communications)
 
     socket
@@ -339,6 +348,11 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
     |> assign(:selected_group, selected_group)
   end
 
+  # Refill the pending queue from the next matching rows, even at the list limit.
+  defp apply_violation_status_update(%{assigns: %{pending_only: true}} = socket, _updated) do
+    reload_communications(socket)
+  end
+
   defp apply_violation_status_update(socket, updated) do
     if communication_visible?(updated, socket.assigns) do
       patch_communication(socket, updated)
@@ -352,7 +366,7 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
       assigns.violations_only and communication.violation_status != "violation" ->
         false
 
-      assigns.hide_excluded and
+      assigns.hide_excluded and assigns.search_query == "" and
           DncWatchdog.Enforcement.Communication.dismissed_status?(communication.violation_status) ->
         false
 
@@ -410,35 +424,23 @@ defmodule DncWatchdogWeb.CommunicationLive.Index do
     end
   end
 
-  defp assign_optional_filters(socket, params) do
-    socket
-    |> maybe_assign_inverted_flag(params, "include_excluded", :hide_excluded)
-    |> maybe_assign_inverted_flag(params, "include_contacts", :hide_contacts)
-  end
+  defp communications_path(params, changes) do
+    query =
+      Enum.reduce(changes, params, fn {key, value}, acc ->
+        if value in [nil, ""] or value == @query_defaults[key] do
+          Map.delete(acc, key)
+        else
+          Map.put(acc, key, value)
+        end
+      end)
 
-  defp maybe_assign_inverted_flag(socket, params, key, assign_key) do
-    case FilterParams.parse_optional_bool(params, key) do
-      nil -> socket
-      value -> assign(socket, assign_key, not value)
-    end
-  end
-
-  defp assign_index_path(socket) do
-    assign(socket, :index_path, communications_path(socket))
-  end
-
-  defp communications_path(socket, overrides \\ []) do
-    FilterParams.path(
-      ~p"/communications",
-      Keyword.get(overrides, :workflow, socket.assigns.workflow_phase),
-      Keyword.get(overrides, :search, socket.assigns.search_query),
-      FilterParams.count_sort_extras(socket.assigns, overrides)
-    )
+    ~p"/communications?#{query}"
   end
 
   defp list_opts(socket) do
     [
-      violations_only: socket.assigns.violations_only,
+      pending_only: socket.assigns.pending_only,
+      violations_only: socket.assigns.violations_only and not socket.assigns.pending_only,
       hide_excluded: socket.assigns.hide_excluded and socket.assigns.search_query == "",
       hide_spam: socket.assigns.hide_spam,
       hide_contacts: socket.assigns.hide_contacts,

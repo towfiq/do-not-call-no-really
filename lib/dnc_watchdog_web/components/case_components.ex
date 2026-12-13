@@ -44,98 +44,78 @@ defmodule DncWatchdogWeb.CaseComponents do
   attr :show_workflow, :boolean, default: false
   attr :show_min_comms, :boolean, default: true
   attr :min_comms, :integer, default: nil
+  attr :pending_only, :boolean, default: false
+  attr :searching, :boolean, default: false
+  attr :embedded, :boolean, default: false
 
   def display_filter_form(assigns) do
+    inbox? = !assigns.pending_only
+
+    assigns =
+      assign(assigns, :checkboxes, [
+        {"violations_only", "Violations only", assigns.violations_only, inbox?},
+        {"include_excluded", "Include excluded and exempt", !assigns.hide_excluded,
+         inbox? && !assigns.searching},
+        {"include_spam", "Include spam", !assigns.hide_spam, inbox? && assigns.show_spam},
+        {"include_contacts", "Include known contacts", !assigns.hide_contacts,
+         assigns.show_contacts},
+        {"group_by_sender", "Group by sender", assigns.group_by_sender, assigns.show_group_by}
+      ])
+
     ~H"""
-    <form id={@id} phx-submit="apply_filters" class="filter-panel">
-      <div class="filter-panel-inner">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="filter-panel-title">What to show</p>
-          <p class="filter-note">
-            Defaults hide excluded and exempt messages, plus known contacts. Change a box, then apply.
-          </p>
+    <form
+      id={@id}
+      aria-label="Message and call filters"
+      phx-change="apply_filters"
+      phx-submit="apply_filters"
+      class={!@embedded && "filter-panel"}
+    >
+      <fieldset class={["min-w-0", !@embedded && "filter-panel-inner"]}>
+        <legend class="sr-only">Filter messages and calls. Changes apply immediately.</legend>
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <label :for={{key, label, checked, true} <- @checkboxes} class="filter-checkbox">
+            <input type="hidden" name={"filters[#{key}]"} value="false" />
+            <input type="checkbox" name={"filters[#{key}]"} value="true" checked={checked} />
+            {label}
+          </label>
+
+          <label :if={@show_workflow} class="filter-checkbox">
+            <span class="text-sm text-slate-700">Workflow</span>
+            <select
+              name="filters[workflow]"
+              class="rounded-lg border-slate-300 py-1.5 pl-2 pr-8 text-sm focus:border-indigo-500 focus:ring-indigo-500"
+            >
+              <%= for {phase, label} <- DncWatchdog.Enforcement.Workflow.workflow_phases() do %>
+                <option value={phase} selected={@workflow_phase == phase}>{label}</option>
+              <% end %>
+            </select>
+          </label>
+
+          <label :if={@show_min_comms} class="filter-checkbox">
+            <span class="text-sm text-slate-700">Min. count</span>
+            <select
+              name="filters[min_comms]"
+              class="rounded-lg border-slate-300 py-1.5 pl-2 pr-8 text-sm focus:border-indigo-500 focus:ring-indigo-500"
+              title="TCPA DNC registry claims generally require more than one call from the same entity in 12 months. This is not legal advice."
+            >
+              <%= for {label, value} <- FilterParams.min_comms_options() do %>
+                <option value={value || ""} selected={@min_comms == value}>{label}</option>
+              <% end %>
+            </select>
+          </label>
+          <button
+            :if={!@embedded && (@violations_only || !@hide_excluded || !@hide_contacts || @min_comms)}
+            type="button"
+            phx-click={JS.push("apply_filters", value: %{filters: %{}})}
+            class="text-sm font-medium text-indigo-700 hover:underline"
+          >
+            Reset filters
+          </button>
+          <button type="submit" class="sr-only focus:not-sr-only focus:text-indigo-700">
+            Apply filters
+          </button>
         </div>
-        <div class="mt-3 flex flex-wrap items-end justify-between gap-3">
-          <div class="filter-grid mt-0">
-            <label class="filter-checkbox">
-              <input type="hidden" name="filters[violations_only]" value="false" />
-              <input
-                type="checkbox"
-                name="filters[violations_only]"
-                value="true"
-                checked={@violations_only}
-              /> Violations only
-            </label>
-
-            <label class="filter-checkbox">
-              <input type="hidden" name="filters[include_excluded]" value="false" />
-              <input
-                type="checkbox"
-                name="filters[include_excluded]"
-                value="true"
-                checked={!@hide_excluded}
-              /> Include excluded and exempt
-            </label>
-
-            <label :if={@show_group_by} class="filter-checkbox">
-              <input type="hidden" name="filters[group_by_sender]" value="false" />
-              <input
-                type="checkbox"
-                name="filters[group_by_sender]"
-                value="true"
-                checked={@group_by_sender}
-              /> Group by sender
-            </label>
-
-            <label :if={@show_spam} class="filter-checkbox">
-              <input type="hidden" name="filters[include_spam]" value="false" />
-              <input
-                type="checkbox"
-                name="filters[include_spam]"
-                value="true"
-                checked={!@hide_spam}
-              /> Include spam
-            </label>
-
-            <label :if={@show_contacts} class="filter-checkbox">
-              <input type="hidden" name="filters[include_contacts]" value="false" />
-              <input
-                type="checkbox"
-                name="filters[include_contacts]"
-                value="true"
-                checked={!@hide_contacts}
-              /> Include known contacts
-            </label>
-
-            <label :if={@show_workflow} class="filter-checkbox">
-              <span class="text-sm text-slate-700">Workflow</span>
-              <select
-                name="filters[workflow]"
-                class="rounded-lg border-slate-300 py-1.5 pl-2 pr-8 text-sm focus:border-indigo-500 focus:ring-indigo-500"
-              >
-                <%= for {phase, label} <- DncWatchdog.Enforcement.Workflow.workflow_phases() do %>
-                  <option value={phase} selected={@workflow_phase == phase}>{label}</option>
-                <% end %>
-              </select>
-            </label>
-
-            <label :if={@show_min_comms} class="filter-checkbox">
-              <span class="text-sm text-slate-700">Min. count</span>
-              <select
-                name="filters[min_comms]"
-                class="rounded-lg border-slate-300 py-1.5 pl-2 pr-8 text-sm focus:border-indigo-500 focus:ring-indigo-500"
-                title="TCPA DNC registry claims generally require more than one call from the same entity in 12 months. This is not legal advice."
-              >
-                <%= for {label, value} <- FilterParams.min_comms_options() do %>
-                  <option value={value || ""} selected={@min_comms == value}>{label}</option>
-                <% end %>
-              </select>
-            </label>
-          </div>
-
-          <button type="submit" class="btn-apply">Apply filters</button>
-        </div>
-      </div>
+      </fieldset>
     </form>
     """
   end
@@ -171,14 +151,13 @@ defmodule DncWatchdogWeb.CaseComponents do
 
   def workflow_phase_filters(assigns) do
     ~H"""
-    <div class="segmented-control" role="tablist" aria-label="Workflow phase">
+    <div class="segmented-control" role="group" aria-label="Workflow phase">
       <%= for {phase, label} <- DncWatchdog.Enforcement.Workflow.workflow_phases() do %>
         <button
           type="button"
           phx-click={@event}
           phx-value-workflow={phase}
-          role="tab"
-          aria-selected={@workflow_phase == phase}
+          aria-pressed={to_string(@workflow_phase == phase)}
           class={[
             "segmented-item",
             @workflow_phase == phase && "segmented-item-active"

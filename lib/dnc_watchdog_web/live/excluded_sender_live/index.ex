@@ -18,7 +18,7 @@ defmodule DncWatchdogWeb.ExcludedSenderLive.Index do
        excluded_counts: %{},
        damages_total: Damages.zero(),
        communications_total: 0,
-       unfiltered_empty: true
+       sender_count: 0
      )}
   end
 
@@ -51,7 +51,7 @@ defmodule DncWatchdogWeb.ExcludedSenderLive.Index do
      |> load_senders()
      |> put_flash(
        :info,
-       "Sender removed from excluded list. Future imports will no longer auto-exclude them."
+       "Sender removed. Future imports won’t automatically exclude this sender. Existing messages stay excluded."
      )}
   end
 
@@ -78,7 +78,8 @@ defmodule DncWatchdogWeb.ExcludedSenderLive.Index do
     |> assign(:excluded_counts, counts)
     |> assign(:damages_total, damages_total)
     |> assign(:communications_total, communications_total)
-    |> assign(:unfiltered_empty, all_senders == [])
+    |> assign(:sender_count, length(all_senders))
+    |> assign(:reset_path, senders_path(socket, min_comms: nil))
   end
 
   defp senders_path(socket, overrides) do

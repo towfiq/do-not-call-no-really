@@ -1,88 +1,95 @@
-<.header>
-  Dashboard
-  <:subtitle>
-    Review imported contact, advance cases, and generate demand letters.
-  </:subtitle>
-</.header>
+<.header>Dashboard</.header>
 
-<div class="stat-grid">
-  <.link
-    navigate={~p"/communications"}
-    class="stat-card transition hover:border-indigo-200 hover:shadow-md"
-  >
-    <p class="stat-label">Inbox</p>
-    <p class="stat-value">Messages</p>
-    <p class="mt-2 text-sm text-slate-500">Sync from Mac and triage violations</p>
-  </.link>
-
-  <.link
-    navigate={~p"/cases"}
-    class="stat-card transition hover:border-indigo-200 hover:shadow-md"
-  >
-    <p class="stat-label">Pipeline</p>
-    <p class="stat-value">Cases</p>
-    <p class="mt-2 text-sm text-slate-500">Track workflow, evidence, and filings</p>
-  </.link>
-
-  <.link
-    navigate={~p"/excluded-senders"}
-    class="stat-card transition hover:border-indigo-200 hover:shadow-md"
-  >
-    <p class="stat-label">Automation</p>
-    <p class="stat-value">Excluded</p>
-    <p class="mt-2 text-sm text-slate-500">Senders skipped on future imports</p>
-  </.link>
-
-  <.link
-    navigate={~p"/settings"}
-    class="stat-card transition hover:border-indigo-200 hover:shadow-md"
-  >
-    <p class="stat-label">Account</p>
-    <p class="stat-value">Profile</p>
-    <p class="mt-2 text-sm text-slate-500">Claimant details for letters and filings</p>
-  </.link>
-</div>
-
-<div class="content-card mt-6">
-  <div class="content-card-header">
+<section class="flex flex-wrap items-center justify-between gap-5 rounded-xl border border-indigo-200 bg-indigo-50 p-5 sm:p-6">
+  <div class="flex items-start gap-4">
+    <span class="hidden rounded-xl bg-white p-3 text-indigo-700 shadow-sm sm:flex">
+      <.icon name="hero-inbox" class="h-6 w-6" />
+    </span>
     <div>
-      <h2 class="content-card-title">Getting started</h2>
-      <p class="content-card-subtitle">Typical workflow from import to demand letter</p>
+      <%= cond do %>
+        <% @pending > 0 -> %>
+          <h2 class="text-xl font-semibold tracking-tight text-slate-950">
+            {@pending} {if @pending == 1, do: "item", else: "items"} to review
+          </h2>
+          <p class="mt-1 text-sm text-slate-600">
+            Pending messages and calls, excluding spam and known contacts.
+          </p>
+        <% @first_sync? -> %>
+          <h2 class="text-xl font-semibold tracking-tight text-slate-950">
+            Start with your messages and calls
+          </h2>
+          <p class="mt-1 text-sm text-slate-600">
+            Open Messages and choose “Sync from Mac” to import your history.
+          </p>
+        <% true -> %>
+          <h2 class="text-xl font-semibold tracking-tight text-slate-950">
+            No pending items to review
+          </h2>
+          <p class="mt-1 text-sm text-slate-600">
+            Sync from Mac in Messages to check for new calls and texts.
+          </p>
+      <% end %>
     </div>
   </div>
-  <div class="content-card-body">
-    <ol class="space-y-3 text-sm text-slate-700">
-      <li class="flex gap-3">
-        <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
-          1
-        </span>
-        <span>
-          <strong class="font-medium text-slate-900">Sync messages</strong>
-          from your Mac on the Messages page, or import via CLI.
-        </span>
-      </li>
-      <li class="flex gap-3">
-        <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
-          2
-        </span>
-        <span>
-          <strong class="font-medium text-slate-900">Mark violations</strong>
-          and link communications to defendants on each case.
-        </span>
-      </li>
-      <li class="flex gap-3">
-        <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
-          3
-        </span>
-        <span>
-          <strong class="font-medium text-slate-900">Advance workflow</strong>
-          , attach evidence, and generate letter or filing drafts.
-        </span>
-      </li>
-    </ol>
-    <div class="mt-5 flex flex-wrap gap-2">
-      <.link navigate={~p"/communications"} class="btn-primary">Open messages</.link>
-      <.link navigate={~p"/cases"} class="btn-secondary">View cases</.link>
+  <.link
+    navigate={if @pending > 0, do: ~p"/communications?review=pending", else: ~p"/communications"}
+    class="btn-primary gap-2"
+  >
+    {if @pending > 0, do: "Review pending", else: "Open messages"}
+    <.icon name="hero-arrow-right" class="h-4 w-4" />
+  </.link>
+</section>
+
+<div class="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(16rem,1fr)]">
+  <section class="content-card">
+    <div class="content-card-header">
+      <h2 class="content-card-title">Recently updated active cases</h2>
+      <.link navigate={~p"/cases"} class="text-sm font-medium text-indigo-700 hover:underline">View cases</.link>
     </div>
-  </div>
+    <div :if={@recent_cases == []} class="content-card-body text-sm leading-6 text-slate-600">
+      <p class="font-medium text-slate-900">No active cases with violations yet.</p>
+      <p>
+        Mark a message or call as a violation to see its case here. Then add evidence and prepare a demand letter.
+      </p>
+      <.link
+        navigate={~p"/settings"}
+        class="mt-3 inline-block font-medium text-indigo-700 hover:underline"
+      >Set up your letter profile</.link>
+    </div>
+    <ul class="divide-y divide-slate-100">
+      <li :for={case <- @recent_cases}>
+        <.link navigate={~p"/cases/#{case}"} class="work-row">
+          <div class="min-w-0">
+            <p class="break-words font-semibold text-slate-900">
+              {DncWatchdog.Enforcement.Case.display_name(case)}
+            </p>
+            <p class="mt-1 text-xs text-slate-500">Case #{case.id}</p>
+          </div>
+          <span class="status-pill ml-auto">{Phoenix.Naming.humanize(case.workflow_step)}</span>
+          <.icon name="hero-chevron-right" class="h-4 w-4 shrink-0 text-slate-400" />
+        </.link>
+      </li>
+    </ul>
+  </section>
+
+  <section class="content-card">
+    <div class="content-card-header">
+      <div>
+        <h2 class="content-card-title">Cases by phase</h2>
+        <p class="content-card-subtitle">With at least one marked violation</p>
+      </div>
+    </div>
+    <ul class="divide-y divide-slate-100">
+      <li :for={{phase, label, count} <- @phases}>
+        <.link navigate={~p"/cases?workflow=#{phase}"} class="work-row">
+          <span>{label}</span>
+          <span class={[
+            "ml-auto tabular-nums",
+            if(count > 0, do: "font-semibold text-indigo-700", else: "text-slate-500")
+          ]}>{count}</span>
+          <.icon name="hero-chevron-right" class="h-4 w-4 text-slate-400" />
+        </.link>
+      </li>
+    </ul>
+  </section>
 </div>

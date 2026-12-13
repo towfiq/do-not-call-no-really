@@ -1,4 +1,5 @@
 <% current_path = assigns[:current_path] || "/" %>
+<a href="#main-content" class="skip-link">Skip to content</a>
 <div class="app-shell">
   <aside class="app-sidebar">
     <div class="app-sidebar-brand">
@@ -20,28 +21,23 @@
         navigate={~p"/excluded-senders"}
         current_path={current_path}
         icon="hero-no-symbol"
+        short_label="Excluded"
       >
         Excluded senders
       </.sidebar_link>
-    </nav>
-
-    <div class="app-sidebar-footer">
-      <.sidebar_link navigate={~p"/settings"} current_path={current_path} icon="hero-user-circle">
+      <.sidebar_link
+        navigate={~p"/settings"}
+        current_path={current_path}
+        icon="hero-cog-6-tooth"
+        short_label="Settings"
+      >
         Profile & settings
       </.sidebar_link>
-    </div>
+    </nav>
   </aside>
 
   <div class="app-main">
-    <header class="app-topbar">
-      <span class="text-sm font-semibold text-slate-900">DNC Watchdog</span>
-      <nav class="flex gap-3 text-xs font-medium text-slate-600">
-        <.link navigate={~p"/communications"}>Messages</.link>
-        <.link navigate={~p"/cases"}>Cases</.link>
-      </nav>
-    </header>
-
-    <main class="app-content">
+    <main id="main-content" tabindex="-1" class="app-content">
       <div class="app-content-inner">
         <.flash_group flash={@flash} />
         {@inner_content}

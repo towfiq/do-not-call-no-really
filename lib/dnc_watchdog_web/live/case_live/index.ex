@@ -31,6 +31,7 @@ defmodule DncWatchdogWeb.CaseLive.Index do
       socket
       |> assign(:workflow_phase, FilterParams.parse_workflow(params))
       |> assign(:search_query, FilterParams.parse_search(params))
+      |> assign(:include_unmarked, params["include_unmarked"] == "true")
       |> FilterParams.assign_count_sort(params)
       |> assign_index_path()
       |> apply_action(socket.assigns.live_action, params)
@@ -58,12 +59,20 @@ defmodule DncWatchdogWeb.CaseLive.Index do
   end
 
   defp assign_index_path(socket) do
-    assign(socket, :index_path, cases_path(socket))
+    params = cases_params(socket, [])
+    assign(socket, index_path: ~p"/cases?#{params}", index_params: params)
   end
 
   @impl true
   def handle_event("search", %{"q" => query}, socket) do
-    {:noreply, push_patch(socket, to: cases_path(socket, search: query))}
+    {:noreply, push_patch(socket, to: cases_path(socket, search: query), replace: true)}
+  end
+
+  def handle_event("include_unmarked", _, socket) do
+    {:noreply,
+     push_patch(socket,
+       to: cases_path(socket, include_unmarked: !socket.assigns.include_unmarked)
+     )}
   end
 
   @impl true
@@ -87,7 +96,7 @@ defmodule DncWatchdogWeb.CaseLive.Index do
     case = Enforcement.get_case!(id)
     {:ok, _} = Enforcement.delete_case(case)
 
-    {:noreply, reload_cases(socket)}
+    {:noreply, socket |> reload_cases() |> put_flash(:info, "Case deleted.")}
   end
 
   @impl true
@@ -116,31 +125,38 @@ defmodule DncWatchdogWeb.CaseLive.Index do
     socket
     |> stream(:cases, cases, reset: true)
     |> assign(:filtered_count, length(cases))
-    |> assign(:total_count, Enforcement.count_cases(total_count_opts()))
+    |> assign(
+      :total_count,
+      Enforcement.count_cases(require_violations: list_opts[:require_violations])
+    )
     |> assign(:damages_total, damages_total)
     |> assign(:communications_total, communications_total)
   end
 
-  defp cases_path(socket, overrides \\ []) do
-    FilterParams.path(
-      ~p"/cases",
-      Keyword.get(overrides, :workflow, socket.assigns.workflow_phase),
-      Keyword.get(overrides, :search, socket.assigns.search_query),
-      FilterParams.count_sort_extras(socket.assigns, overrides)
-    )
+  defp cases_path(socket, overrides), do: ~p"/cases?#{cases_params(socket, overrides)}"
+
+  defp cases_params(socket, overrides) do
+    params =
+      FilterParams.query_params(
+        Keyword.get(overrides, :workflow, socket.assigns.workflow_phase),
+        Keyword.get(overrides, :search, socket.assigns.search_query),
+        FilterParams.count_sort_extras(socket.assigns, overrides)
+      )
+
+    if Keyword.get(overrides, :include_unmarked, socket.assigns.include_unmarked) do
+      Map.put(params, "include_unmarked", true)
+    else
+      params
+    end
   end
 
   defp list_opts(socket) do
     [
       preload_communications: true,
       preload_legal_entity: true,
-      require_violations: socket.assigns.search_query == "",
+      require_violations: !socket.assigns.include_unmarked and socket.assigns.search_query == "",
       workflow_phase: socket.assigns.workflow_phase,
       search: socket.assigns.search_query
     ]
-  end
-
-  defp total_count_opts do
-    [require_violations: true]
   end
 end

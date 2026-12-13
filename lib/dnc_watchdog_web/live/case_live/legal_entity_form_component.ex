@@ -7,12 +7,24 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="rounded-lg border border-zinc-200 p-4">
-      <h3 class="text-base font-semibold text-zinc-900">Legal entity & mailing address</h3>
-      <p class="mt-1 text-sm text-zinc-600">
-        Required for certified-mail demand letters and SC-100 (business phone and the
-        person or agent authorized to accept service).
-      </p>
+    <div class="case-card">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="content-card-title">Legal entity & mailing address</h2>
+          <p class="content-card-subtitle">
+            Use the defendant’s legal name and address for certified mail and court forms.
+          </p>
+        </div>
+        <.button
+          type="button"
+          class="btn-secondary"
+          phx-click="lookup_sos"
+          phx-target={@myself}
+          phx-disable-with="Looking up…"
+        >
+          Look up from Secretary of State
+        </.button>
+      </div>
 
       <.simple_form
         for={@form}
@@ -22,7 +34,7 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
         phx-submit="save"
         class="mt-4"
       >
-        <div class="grid gap-4 sm:grid-cols-2">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <.input field={@form[:legal_name]} type="text" label="Legal name" />
           <.input
             field={@form[:entity_type]}
@@ -39,10 +51,10 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
           <.input field={@form[:attn]} type="text" label="Attn (demand letters, optional)" />
         </div>
 
-        <div class="mt-2 rounded-md border border-zinc-200 bg-zinc-50 p-4">
-          <h4 class="text-sm font-semibold text-zinc-900">
-            Person authorized to accept service
-          </h4>
+        <details class="rounded-lg border border-slate-200 bg-slate-50 p-4" open={@show_agent}>
+          <summary class="cursor-pointer text-sm font-semibold text-slate-900">
+            Person authorized to accept service · SC-100
+          </summary>
           <p class="mt-1 text-sm text-zinc-600">
             SC-100 item 2: if the defendant is a corporation, LLC, or public entity,
             list the registered agent (or other person authorized for service of process).
@@ -56,7 +68,7 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
             <.input field={@form[:agent_zip]} type="text" label="Agent ZIP" />
             <.input field={@form[:agent_phone]} type="text" label="Agent phone (optional)" />
           </div>
-        </div>
+        </details>
 
         <.input field={@form[:notes]} type="textarea" label="Notes" />
         <input
@@ -66,15 +78,7 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
         />
         <input type="hidden" name={@form[:sos_url].name} value={@form[:sos_url].value || ""} />
         <:actions>
-          <.button
-            type="button"
-            phx-click="lookup_sos"
-            phx-target={@myself}
-            phx-disable-with="Looking up..."
-          >
-            Look up from Secretary of State
-          </.button>
-          <.button phx-disable-with="Saving...">Save legal entity</.button>
+          <.button phx-disable-with="Saving…">Save legal entity</.button>
         </:actions>
       </.simple_form>
 
@@ -89,6 +93,13 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
   end
 
   @impl true
+  def update(
+        %{case: %{legal_entity: entity}} = assigns,
+        %{assigns: %{case: %{legal_entity: entity}}} = socket
+      ) do
+    {:ok, assign(socket, assigns)}
+  end
+
   def update(assigns, socket) do
     entity = assigns.case.legal_entity || %DncWatchdog.Enforcement.LegalEntity{}
     name = entity.legal_name || assigns.case.company_name
@@ -97,6 +108,7 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
     {:ok,
      socket
      |> assign(assigns)
+     |> assign(:show_agent, false)
      |> assign(:sos_search, search)
      |> assign(:form, to_form(Enforcement.change_legal_entity(entity), as: :legal_entity))}
   end
@@ -118,6 +130,7 @@ defmodule DncWatchdogWeb.CaseLive.LegalEntityFormComponent do
 
     {:noreply,
      socket
+     |> assign(:show_agent, true)
      |> assign(:form, to_form(changeset, as: :legal_entity))
      |> assign(:sos_search, %{name: meta.registry_name, url: meta.search_url})
      |> push_event("open_sos_search", %{url: meta.search_url})}

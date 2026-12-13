@@ -1,66 +1,130 @@
 <.header>
   Excluded senders
   <:subtitle>
-    Senders marked via <strong>Exclude sender</strong>
-    stay off your violation review list, including on future imports.
-    Use <strong>View messages</strong>
-    to confirm a sender still belongs here.
-    Amounts are trial damages ($1,500 each) for currently excluded messages.
+    Messages and calls from these senders skip violation review, including on future imports.
   </:subtitle>
   <:actions>
     <.link navigate={~p"/communications"} class="btn-secondary">Back to messages</.link>
   </:actions>
 </.header>
 
-<%= if @unfiltered_empty do %>
-  <div class="empty-state mt-4 px-4 py-8">
+<%= if @sender_count == 0 do %>
+  <div class="empty-state py-8" role="status">
     <p class="font-semibold text-slate-900">No excluded senders yet.</p>
     <p class="mt-2">
-      On <.link navigate={~p"/communications"} class="text-brand hover:underline">Messages</.link>,
-      click <strong>Exclude sender</strong>
-      on a row to dismiss that number (or email) now and on future imports.
+      Choose <strong>Exclude sender</strong>
+      in
+      <.link navigate={~p"/communications"} class="font-medium text-indigo-700 underline">
+        Messages
+      </.link>
+      to add a phone number or email address here.
     </p>
   </div>
 <% else %>
-  <div class="page-toolbar mt-4">
-    <.min_communications_filter id="excluded-min-comms-filter" min_comms={@min_comms} />
+  <div class="command-bar">
+    <div class="command-bar-row">
+      <div>
+        <p class="content-card-title" role="status">
+          <span :if={@min_comms}>{length(@senders)} of</span>
+          {@sender_count} {if @sender_count == 1, do: "sender", else: "senders"}
+        </p>
+        <p class="mt-1 text-sm text-slate-600">
+          Removing a sender only affects future imports. Existing messages stay excluded.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-end gap-2">
+        <.min_communications_filter id="excluded-min-comms-filter" min_comms={@min_comms} />
+        <button
+          :if={@senders != []}
+          type="button"
+          id="sort-excluded-senders-communications"
+          phx-click="sort"
+          phx-value-key="communications"
+          class="btn-secondary-sm gap-1"
+        >
+          Sort by count <span class="sr-only">of excluded communications</span>
+          <%= if @sort_by == "communications" do %>
+            <span aria-hidden="true">{if @sort_dir == :asc, do: "↑", else: "↓"}</span>
+            <span class="sr-only">
+              {if @sort_dir == :asc, do: "Currently lowest first", else: "Currently highest first"}
+            </span>
+          <% end %>
+        </button>
+        <.link :if={@min_comms} id="reset-excluded-filter" patch={@reset_path} class="btn-ghost">
+          Clear filter
+        </.link>
+      </div>
+    </div>
   </div>
 
-  <.table
-    id="excluded-senders"
-    rows={@senders}
-    row_id={&"sender-#{&1.id}"}
-    sort_by={@sort_by}
-    sort_dir={@sort_dir}
-    footer_cells={["Total", @communications_total, "", "", Damages.format(@damages_total)]}
-  >
-    <:col :let={sender} label="Sender">{sender.display_peer}</:col>
-    <:col :let={sender} label="Communications" sort_key="communications">
-      {excluded_count(sender, @excluded_counts)}
-    </:col>
-    <:col :let={sender} label="Type">{sender.peer_type}</:col>
-    <:col :let={sender} label="Added">{sender.inserted_at}</:col>
-    <:col :let={sender} label="Damages">{excluded_damages(sender, @excluded_counts)}</:col>
-    <:action :let={sender}>
-      <.link
-        navigate={
-          ~p"/communications?#{[q: sender.peer_key, peer: sender.peer_key, include_excluded: true, include_contacts: true]}"
-        }
-        class="text-xs font-semibold text-brand hover:underline"
-      >
-        View messages
-      </.link>
-    </:action>
-    <:action :let={sender}>
-      <button
-        type="button"
-        phx-click="remove"
-        phx-value-id={sender.id}
-        data-confirm={"Stop auto-excluding #{sender.display_peer} on future imports?"}
-        class="text-xs font-semibold text-rose-700 hover:underline"
-      >
-        Remove
-      </button>
-    </:action>
-  </.table>
+  <%= if @senders == [] do %>
+    <div class="empty-state mt-4 py-8" role="status">
+      <p class="font-semibold text-slate-900">No senders match this filter.</p>
+      <p class="mt-2">Lower the minimum count or clear the filter to see all excluded senders.</p>
+    </div>
+  <% else %>
+    <div class="content-card mt-4">
+      <ul id="excluded-senders" role="list" class="divide-y divide-slate-100">
+        <li
+          :for={sender <- @senders}
+          id={"sender-#{sender.id}"}
+          class="grid items-center gap-3 px-4 py-3 text-sm md:grid-cols-[1fr_auto_auto] xl:gap-6"
+        >
+          <div class="min-w-0">
+            <p class="break-words font-semibold text-slate-900">{sender.display_peer}</p>
+            <p class="content-card-subtitle">
+              {String.capitalize(sender.peer_type)} · Added
+              <time
+                datetime={DateTime.to_iso8601(sender.inserted_at)}
+                title={to_string(sender.inserted_at)}
+              >
+                {Calendar.strftime(sender.inserted_at, "%b %-d, %Y")}
+              </time>
+            </p>
+          </div>
+          <dl class="grid grid-cols-2 gap-4 tabular-nums md:text-right">
+            <div>
+              <dt class="text-xs text-slate-500">Communications</dt>
+              <dd class="font-medium">{excluded_count(sender, @excluded_counts)}</dd>
+            </div>
+            <div>
+              <dt class="text-xs text-slate-500">Damages</dt>
+              <dd class="font-medium">{excluded_damages(sender, @excluded_counts)}</dd>
+            </div>
+          </dl>
+          <div class="flex flex-wrap items-center gap-1">
+            <.link
+              navigate={
+                ~p"/communications?#{[q: sender.peer_key, peer: sender.peer_key, include_excluded: true, include_contacts: true]}"
+              }
+              class="btn-secondary-sm"
+              aria-label={"View messages from #{sender.display_peer}"}
+            >
+              View messages
+            </.link>
+            <button
+              type="button"
+              phx-click="remove"
+              phx-value-id={sender.id}
+              data-confirm={"Stop automatically excluding #{sender.display_peer} on future imports? Existing messages stay excluded."}
+              aria-label={"Remove exclusion for #{sender.display_peer}"}
+              class="btn-ghost"
+            >
+              Remove exclusion
+            </button>
+          </div>
+        </li>
+      </ul>
+      <div class="border-t border-slate-200 bg-slate-50 px-4 py-3">
+        <p class="content-card-title">
+          Total for shown senders: {@communications_total} excluded {if @communications_total == 1,
+            do: "communication",
+            else: "communications"} · {Damages.format(@damages_total)}
+        </p>
+        <p class="content-card-subtitle">
+          Estimated trial damages at {Damages.format(1)} per excluded message or call.
+        </p>
+      </div>
+    </div>
+  <% end %>
 <% end %>

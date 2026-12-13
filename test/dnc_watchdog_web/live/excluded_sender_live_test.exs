@@ -6,17 +6,42 @@ defmodule DncWatchdogWeb.ExcludedSenderLiveTest do
 
   alias DncWatchdog.Enforcement
 
-  test "lists excluded senders and removes one", %{conn: conn} do
-    {:ok, _sender} = Enforcement.add_excluded_sender("8005550000")
+  test "removing a sender leaves existing messages excluded", %{conn: conn} do
+    message = communication_fixture(%{from_number: "8005550000", violation_status: "pending"})
+    {:ok, 1} = Enforcement.exclude_all_from_peer("8005550000")
 
     {:ok, view, html} = live(conn, ~p"/excluded-senders")
     assert html =~ "8005550000"
 
-    view |> element("button", "Remove") |> render_click()
+    remove = element(view, "#excluded-senders button[phx-click=remove]", "Remove")
+    assert render(remove) =~ "future imports? Existing messages stay excluded."
+    render_click(remove)
 
     html = render(view)
     refute html =~ "8005550000"
+    assert has_element?(view, "#flash-info", "Existing messages stay excluded")
+    assert has_element?(view, ".empty-state", "No excluded senders yet")
+    refute has_element?(view, "#excluded-min-comms-filter")
     refute Enforcement.excluded_sender?("8005550000")
+    assert Enforcement.get_communication!(message.id).violation_status == "excluded"
+  end
+
+  test "clears a filter with no matches without losing the sort order", %{conn: conn} do
+    {:ok, sender} = Enforcement.add_excluded_sender("sender@example.org")
+
+    {:ok, view, _html} =
+      live(conn, ~p"/excluded-senders?min_comms=2&sort=communications&dir=asc")
+
+    assert has_element?(view, ".empty-state", "No senders match this filter")
+    assert has_element?(view, "#excluded-min-comms-filter")
+    refute has_element?(view, "#excluded-senders")
+
+    view |> element("#reset-excluded-filter", "Clear filter") |> render_click()
+
+    assert has_element?(view, "#sender-#{sender.id}", "sender@example.org")
+    assert has_element?(view, "#sort-excluded-senders-communications", "Currently lowest first")
+    refute has_element?(view, "#reset-excluded-filter")
+    refute has_element?(view, ".empty-state")
   end
 
   test "links each sender to their messages including excluded rows", %{conn: conn} do
@@ -79,6 +104,10 @@ defmodule DncWatchdogWeb.ExcludedSenderLiveTest do
 
     refute html =~ "8005551001"
     assert html =~ "8005551002"
+    assert has_element?(view, ".command-bar [role=status]", ~r/1 of\s+2 senders/)
+    assert html =~ "Total for shown senders: 3"
+    assert html =~ "$4,500.00"
+    refute html =~ "$6,000.00"
 
     {:ok, view, _html} = live(conn, ~p"/excluded-senders")
 

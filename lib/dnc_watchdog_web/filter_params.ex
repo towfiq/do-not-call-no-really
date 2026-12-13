@@ -84,11 +84,7 @@ defmodule DncWatchdogWeb.FilterParams do
   end
 
   def path(base_path, workflow_phase, search_query, extras \\ []) do
-    params =
-      query_params(workflow_phase, search_query)
-      |> Map.merge(extra_params(extras))
-
-    case params do
+    case query_params(workflow_phase, search_query, extras) do
       %{} = params when map_size(params) == 0 ->
         base_path
 
@@ -97,10 +93,11 @@ defmodule DncWatchdogWeb.FilterParams do
     end
   end
 
-  defp query_params(workflow_phase, search_query) do
+  def query_params(workflow_phase, search_query, extras) do
     %{}
     |> maybe_put("workflow", workflow_phase, "all")
     |> maybe_put("q", SearchFilter.normalize(search_query), "")
+    |> Map.merge(extra_params(extras))
   end
 
   defp extra_params(extras) when is_list(extras) do

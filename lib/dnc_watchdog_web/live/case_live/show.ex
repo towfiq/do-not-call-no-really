@@ -16,11 +16,30 @@ defmodule DncWatchdogWeb.CaseLive.Show do
   alias DncWatchdogWeb.MailTrackingComponents
 
   @helper_timeout_ms :timer.seconds(120)
+  @sections [
+    {"overview", "Overview"},
+    {"messages", "Messages"},
+    {"defendant", "Defendant"},
+    {"evidence", "Evidence"},
+    {"letter", "Letter"},
+    {"mail", "Mail"},
+    {"filing", "Court filing"}
+  ]
+  @requirement_sections %{
+    violations: "messages",
+    address: "defendant",
+    evidence: "evidence",
+    letter: "letter",
+    venue: "filing",
+    filing_draft: "filing",
+    filing_record: "filing"
+  }
 
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
      socket
+     |> assign(:sections, @sections)
      |> assign(:violations_only, false)
      |> assign(:hide_excluded, true)
      |> assign(:hide_contacts, true)
@@ -43,8 +62,19 @@ defmodule DncWatchdogWeb.CaseLive.Show do
   end
 
   @impl true
-  def handle_params(%{"id" => id}, _, socket) do
-    {:noreply, load_case(socket, id)}
+  def handle_params(%{"id" => id} = params, _, socket) do
+    section =
+      if List.keymember?(@sections, params["section"], 0), do: params["section"], else: "overview"
+
+    socket =
+      if socket.assigns[:case] && to_string(socket.assigns.case.id) == id do
+        socket
+      else
+        socket |> assign(:letter_edit, nil) |> load_case(id)
+      end
+
+    {:noreply,
+     assign(socket, section: section, page_title: page_title(socket.assigns.live_action))}
   end
 
   @impl true
@@ -86,24 +116,23 @@ defmodule DncWatchdogWeb.CaseLive.Show do
     communication = Enforcement.get_communication!(id)
 
     case Enforcement.set_communication_violation_status(communication, status) do
-      {:ok, updated} ->
-        communications =
-          if communication_still_visible?(updated, socket.assigns) do
-            Enum.map(socket.assigns.communications, fn comm ->
-              if comm.id == updated.id, do: updated, else: comm
-            end)
-          else
-            Enum.reject(socket.assigns.communications, &(&1.id == updated.id))
-          end
-
+      {:ok, _} ->
         {:noreply,
          socket
-         |> assign(:communications, communications)
-         |> assign(:requirements, Enforcement.workflow_requirements(socket.assigns.case))
+         |> reload_review()
          |> put_flash(:info, "Updated violation status")}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Could not update violation status")}
+    end
+  end
+
+  def handle_event("set_spam", %{"id" => id, "spam" => spam}, socket) do
+    communication = Enforcement.get_communication!(id)
+
+    case Enforcement.set_communication_spam(communication, spam in ["true", true]) do
+      {:ok, _} -> {:noreply, reload_communications(socket)}
+      {:error, _} -> {:noreply, put_flash(socket, :error, "Could not update spam status")}
     end
   end
 
@@ -115,8 +144,7 @@ defmodule DncWatchdogWeb.CaseLive.Show do
       {:ok, count} ->
         {:noreply,
          socket
-         |> reload_communications()
-         |> assign(:requirements, Enforcement.workflow_requirements(socket.assigns.case))
+         |> reload_review()
          |> put_flash(
            :info,
            "Marked #{count} communication(s) from #{peer} as not a violation; sender saved for future imports"
@@ -199,6 +227,11 @@ defmodule DncWatchdogWeb.CaseLive.Show do
     end
   end
 
+  def handle_event("edit_letter_draft", %{"letter_draft" => %{"body" => body}}, socket) do
+    edit = if body != (socket.assigns.case.letter_draft || ""), do: body
+    {:noreply, assign(socket, :letter_edit, edit)}
+  end
+
   def handle_event("generate_letter", _, socket) do
     previous_step = socket.assigns.case.workflow_step
 
@@ -207,6 +240,7 @@ defmodule DncWatchdogWeb.CaseLive.Show do
         {:noreply,
          socket
          |> assign(:case, case)
+         |> assign(:letter_edit, nil)
          |> assign(:requirements, Enforcement.workflow_requirements(case))
          |> put_flash(:info, letter_draft_flash(previous_step, case, :generated))}
 
@@ -223,6 +257,7 @@ defmodule DncWatchdogWeb.CaseLive.Show do
         {:noreply,
          socket
          |> assign(:case, updated_case)
+         |> assign(:letter_edit, nil)
          |> assign(:requirements, Enforcement.workflow_requirements(updated_case))
          |> put_flash(:info, letter_draft_flash(previous_step, updated_case, :saved))}
 
@@ -300,7 +335,10 @@ defmodule DncWatchdogWeb.CaseLive.Show do
         {:noreply,
          socket
          |> load_case(updated_case.id)
-         |> put_flash(:info, "Workflow moved to #{updated_case.workflow_step}")}
+         |> put_flash(
+           :info,
+           "Workflow moved to #{Phoenix.Naming.humanize(updated_case.workflow_step)}."
+         )}
 
       {:error, messages} when is_list(messages) ->
         {:noreply, put_flash(socket, :error, Enum.join(messages, " "))}
@@ -324,6 +362,10 @@ defmodule DncWatchdogWeb.CaseLive.Show do
   end
 
   def handle_event("validate_evidence", _params, socket), do: {:noreply, socket}
+
+  def handle_event("cancel_evidence", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :evidence, ref)}
+  end
 
   def handle_event("upload_evidence", _params, socket) do
     case_id = socket.assigns.case.id
@@ -425,7 +467,7 @@ defmodule DncWatchdogWeb.CaseLive.Show do
          do:
            "Opening eFileCA. Sign in with your Tyler account if needed; the helper fills through review and will not submit.",
          else:
-           "Opened eFileCA. Install/reload the Chrome helper on Settings to auto-fill the form."
+           "Opened eFileCA. Enable the Safari or Chrome helper in Settings, then reload this page to autofill."
        )
      )}
   end
@@ -487,6 +529,51 @@ defmodule DncWatchdogWeb.CaseLive.Show do
      |> finish_mail_tracking_progress(:error, "Could not refresh tracking status")}
   end
 
+  attr :label, :string, required: true
+  attr :event, :string, required: true
+  attr :pdf, :string, required: true
+  attr :draft, :string, required: true
+  attr :recommended, :boolean, required: true
+  attr :enabled, :boolean, required: true
+
+  defp filing_draft(assigns) do
+    ~H"""
+    <div class={[
+      "min-w-0 rounded-lg border p-3",
+      if(@recommended, do: "border-indigo-200 bg-indigo-50", else: "border-slate-200")
+    ]}>
+      <div class="flex flex-wrap items-center gap-2">
+        <h3 class="text-sm font-semibold">{@label}</h3>
+        <span :if={@recommended} class="badge-success">Recommended</span>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <.button
+          phx-click={@event}
+          phx-disable-with="Generating…"
+          aria-label={"Generate #{String.downcase(@label)}"}
+          class={if @recommended, do: "btn-primary", else: "btn-secondary"}
+          disabled={!@enabled}
+          data-confirm={@draft not in [nil, ""] && "Replace the saved draft?"}
+        >
+          {if @draft in [nil, ""], do: "Generate draft", else: "Regenerate draft"}
+        </.button>
+        <.link
+          :if={@draft not in [nil, ""]}
+          href={@pdf}
+          class="btn-secondary"
+          aria-label={"Download #{@label} PDF with exhibits"}
+        >
+          PDF with exhibits
+        </.link>
+      </div>
+      <details :if={@draft not in [nil, ""]} class="mt-3">
+        <summary class="cursor-pointer text-sm font-medium">Preview draft</summary>
+        <pre class="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-xs">{@draft}</pre>
+      </details>
+    </div>
+    """
+  end
+
   attr :available, :boolean, required: true
   attr :checked, :boolean, required: true
 
@@ -509,7 +596,7 @@ defmodule DncWatchdogWeb.CaseLive.Show do
       >
         Reinstall Safari helper
       </button>
-      <.link navigate={~p"/settings"} class="underline">Chrome setup</.link>
+      <.link navigate={~p"/settings#chrome-helper"} class="underline">Chrome setup</.link>
     </div>
     """
   end
@@ -818,17 +905,23 @@ defmodule DncWatchdogWeb.CaseLive.Show do
 
     socket
     |> subscribe_mail_tracking(case_record.id)
-    |> assign(:page_title, page_title(socket.assigns.live_action))
     |> assign(:case, case_record)
     |> assign(:claimant, posted_claimant(case_record))
     |> assign_new(:mail_tracking_refreshing, fn -> false end)
     |> assign_new(:mail_tracking_progress, fn -> nil end)
-    |> assign(:filing_limits, Enforcement.assess_case_filing_limits(case_record))
-    |> assign(:official_forms, Enforcement.official_filing_forms(case_record))
     |> assign(:court_filed_venues, Case.court_filed_venues())
     |> assign(:linked_cases, Enforcement.list_linked_cases(case_record))
     |> assign_link_case_search("", [])
     |> assign(:attachments, Enforcement.list_case_attachments(case_record.id))
+    |> reload_review()
+  end
+
+  defp reload_review(socket) do
+    case_record = socket.assigns.case
+
+    socket
+    |> assign(:filing_limits, Enforcement.assess_case_filing_limits(case_record))
+    |> assign(:official_forms, Enforcement.official_filing_forms(case_record))
     |> assign(:requirements, Enforcement.workflow_requirements(case_record))
     |> reload_communications()
   end
@@ -862,19 +955,93 @@ defmodule DncWatchdogWeb.CaseLive.Show do
     end
   end
 
-  defp communication_still_visible?(communication, assigns) do
-    cond do
-      assigns.violations_only and communication.violation_status != "violation" ->
-        false
+  defp section_path(record, section, action \\ :show) do
+    params = if section == "overview", do: [], else: [section: section]
 
-      assigns.hide_excluded and
-          DncWatchdog.Enforcement.Communication.dismissed_status?(communication.violation_status) ->
-        false
-
-      true ->
-        true
+    case action do
+      :show -> ~p"/cases/#{record}?#{params}"
+      :edit -> ~p"/cases/#{record}/show/edit?#{params}"
     end
   end
+
+  defp requirement_section(key), do: Map.fetch!(@requirement_sections, key)
+
+  attr :record, :map, required: true
+  attr :requirements, :list, required: true
+  attr :section, :string, required: true
+
+  defp next_action(assigns) do
+    step = Workflow.next_step(assigns.record.workflow_step)
+
+    required =
+      case step do
+        "draft_review" -> [:violations, :address, :evidence]
+        "ready_to_send" -> [:letter]
+        "ready_to_file" -> [:filing_draft]
+        "filed" -> [:filing_record]
+        _ -> []
+      end
+
+    missing = Enum.find(assigns.requirements, &(&1.key in required and !&1.met))
+    assigns = assign(assigns, step: step, missing: missing)
+
+    ~H"""
+    <%= cond do %>
+      <% @missing && requirement_section(@missing.key) != @section -> %>
+        <.link
+          id="next-task"
+          class="btn-primary"
+          patch={section_path(@record, requirement_section(@missing.key))}
+        >
+          {task_label(@missing.key)}
+        </.link>
+      <% @missing -> %>
+        <span class="text-sm text-slate-600">{task_label(@missing.key)} to continue</span>
+      <% true -> %>
+        <.button
+          id="advance-workflow"
+          phx-click="advance_workflow"
+          phx-disable-with="Updating…"
+          data-confirm={advance_confirmation(@step)}
+        >
+          {advance_label(@step)}
+        </.button>
+    <% end %>
+    """
+  end
+
+  defp task_label(:violations), do: "Review messages"
+  defp task_label(:address), do: "Add defendant address"
+  defp task_label(:evidence), do: "Upload evidence"
+  defp task_label(:letter), do: "Prepare letter"
+  defp task_label(:filing_draft), do: "Prepare court draft"
+  defp task_label(:filing_record), do: "Record court filing"
+
+  defp advance_label("ready_to_send"), do: "Mark ready to send"
+  defp advance_label("ready_to_file"), do: "Mark ready to file"
+  defp advance_label("sent"), do: "Mark as sent"
+  defp advance_label("delivered"), do: "Mark as delivered"
+  defp advance_label("filed"), do: "Mark as filed"
+  defp advance_label("archived"), do: "Archive case"
+  defp advance_label(step), do: "Move to #{String.replace(step, "_", " ")}"
+
+  defp advance_confirmation("sent"),
+    do: "Confirm the letter has been sent. This only updates the case."
+
+  defp advance_confirmation("delivered"), do: "Confirm the letter has been delivered."
+
+  defp advance_confirmation("filed"),
+    do: "Confirm you filed with the court. This only updates your records."
+
+  defp advance_confirmation("archived"),
+    do: "Archive this case? You can still find it under Archived."
+
+  defp advance_confirmation(_step), do: nil
+
+  defp evidence_error(:too_large), do: "Each file must be 10 MB or smaller."
+  defp evidence_error(:too_many_files), do: "Choose no more than five files at once."
+  defp evidence_error(:not_accepted), do: "Choose a supported image or PDF."
+  defp evidence_error(_), do: "Upload failed. Remove this file and try again."
 
   defp assign_link_case_search(socket, query, results) do
     socket

@@ -48,6 +48,35 @@ defmodule DncWatchdog.Enforcement do
     |> Repo.aggregate(:count, :id)
   end
 
+  @doc "Counts for the dashboard using the same scope as the default case list."
+  def case_phase_counts do
+    by_step =
+      Case
+      |> maybe_require_violations(true)
+      |> group_by([c], c.workflow_step)
+      |> select([c], {c.workflow_step, count(c.id)})
+      |> Repo.all()
+      |> Map.new()
+
+    for {phase, label} <- Workflow.workflow_phases(), phase != "all" do
+      count =
+        phase |> Workflow.steps_for_phase() |> Enum.map(&Map.get(by_step, &1, 0)) |> Enum.sum()
+
+      {phase, label, count}
+    end
+  end
+
+  def recent_active_cases do
+    Case
+    |> maybe_require_violations(true)
+    |> where([c], c.workflow_step not in ["settled", "archived"])
+    |> order_by([c], desc: c.updated_at, desc: c.id)
+    |> limit(5)
+    |> select([c], struct(c, [:id, :company_name, :legal_entity_id, :workflow_step]))
+    |> preload(:legal_entity)
+    |> Repo.all()
+  end
+
   defp apply_case_filters(query, opts) do
     query
     |> maybe_filter_workflow_steps(workflow_steps_opt(opts))
@@ -175,6 +204,7 @@ defmodule DncWatchdog.Enforcement do
   defp apply_communication_filters(query, opts) do
     query
     |> maybe_violations_only(Keyword.get(opts, :violations_only, false))
+    |> maybe_pending_only(Keyword.get(opts, :pending_only, false))
     |> maybe_hide_excluded(Keyword.get(opts, :hide_excluded, true))
     |> maybe_hide_spam(Keyword.get(opts, :hide_spam, false))
     |> maybe_filter_case_workflow_steps(workflow_steps_opt(opts))
@@ -194,6 +224,12 @@ defmodule DncWatchdog.Enforcement do
   end
 
   defp maybe_violations_only(query, _), do: query
+
+  defp maybe_pending_only(query, true) do
+    where(query, [c], c.violation_status == "pending" and c.spam == false)
+  end
+
+  defp maybe_pending_only(query, _), do: query
 
   defp maybe_hide_excluded(query, true) do
     hidden = Communication.dismissed_statuses()
@@ -1090,21 +1126,25 @@ defmodule DncWatchdog.Enforcement do
   defp base_requirements(case, violations, attachments) do
     [
       %{
+        key: :violations,
         label: "Violations marked",
         met: violations != [],
         detail: "#{length(violations)} violation(s)"
       },
       %{
+        key: :address,
         label: "Legal entity address",
         met: legal_entity_mailable?(case.legal_entity),
         detail: "Required for certified mail"
       },
       %{
+        key: :evidence,
         label: "Evidence attachments",
         met: attachments != [],
         detail: "#{length(attachments)} file(s)"
       },
       %{
+        key: :letter,
         label: "Letter draft",
         met: case.letter_draft not in [nil, ""],
         detail: "Generate before sending"
@@ -1137,17 +1177,20 @@ defmodule DncWatchdog.Enforcement do
 
       [
         %{
+          key: :venue,
           label: "Filing venue",
           met: true,
           detail:
             "#{filing_limits.recommended_venue_label} (#{format_money(filing_limits.total_damages)} total damages)"
         },
         %{
+          key: :filing_draft,
           label: draft_label,
           met: draft_met,
           detail: "Required before ready to file"
         },
         %{
+          key: :filing_record,
           label: "Court filing recorded",
           met: case.court_filed_at != nil,
           detail: court_filing_detail(case)

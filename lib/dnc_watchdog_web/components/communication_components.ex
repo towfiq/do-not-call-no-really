@@ -10,7 +10,9 @@ defmodule DncWatchdogWeb.CommunicationComponents do
   alias DncWatchdog.Enforcement.Case
   alias DncWatchdog.Enforcement.ContactFilter
   alias DncWatchdog.Enforcement.Damages
+  alias DncWatchdog.Enforcement.ExcludedSender
   alias DncWatchdogWeb.CommunicationCount
+  alias Phoenix.LiveView.JS
 
   attr :communication, :map, required: true
   attr :target, :any, default: nil
@@ -21,8 +23,6 @@ defmodule DncWatchdogWeb.CommunicationComponents do
       id={"violation-#{@communication.id}"}
       label="Violation"
       active={@communication.violation_status == "violation"}
-      class="bg-rose-100 text-rose-800 ring-rose-300"
-      inactive_class="bg-white text-zinc-600 ring-zinc-300 hover:bg-rose-50"
       value="violation"
       comm_id={@communication.id}
       target={@target}
@@ -39,8 +39,6 @@ defmodule DncWatchdogWeb.CommunicationComponents do
       id={"excluded-#{@communication.id}"}
       label="Not a violation"
       active={@communication.violation_status == "excluded"}
-      class="bg-zinc-200 text-zinc-800 ring-zinc-400"
-      inactive_class="bg-white text-zinc-600 ring-zinc-300 hover:bg-zinc-50"
       value="excluded"
       comm_id={@communication.id}
       target={@target}
@@ -57,8 +55,6 @@ defmodule DncWatchdogWeb.CommunicationComponents do
       id={"exempt-#{@communication.id}"}
       label="Exempt"
       active={@communication.violation_status == "exempt"}
-      class="bg-sky-100 text-sky-800 ring-sky-300"
-      inactive_class="bg-white text-zinc-600 ring-zinc-300 hover:bg-sky-50"
       value="exempt"
       comm_id={@communication.id}
       target={@target}
@@ -83,12 +79,12 @@ defmodule DncWatchdogWeb.CommunicationComponents do
       phx-value-spam={if @spam?, do: "false", else: "true"}
       phx-target={@target}
       class={[
-        "rounded px-1.5 py-0.5 text-xs font-medium ring-1 whitespace-nowrap",
+        "min-h-7 rounded-md px-2 text-xs font-medium whitespace-nowrap ring-1 ring-inset focus-visible:outline-indigo-600",
         @spam? && "bg-fuchsia-100 text-fuchsia-800 ring-fuchsia-300",
-        !@spam? && "bg-white text-zinc-600 ring-zinc-300 hover:bg-fuchsia-50"
+        !@spam? && "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"
       ]}
     >
-      {if @spam?, do: "Unspam", else: "Spam"}
+      {if @spam?, do: "Unspam", else: "Mark spam"}
     </button>
     """
   end
@@ -101,34 +97,43 @@ defmodule DncWatchdogWeb.CommunicationComponents do
     assigns = assign(assigns, :peer, peer)
 
     ~H"""
-    <%= if @peer not in [nil, ""] do %>
-      <button
-        type="button"
-        id={"exclude-sender-#{@communication.id}"}
-        phx-click="exclude_sender"
-        phx-value-id={@communication.id}
-        data-confirm={exclude_sender_confirm(@peer)}
-        phx-target={@target}
-        class="action-chip text-zinc-700"
-        title="Mark all calls and texts from this sender as not a violation"
-      >
-        Exclude sender
-      </button>
-    <% else %>
-      <span class="text-xs text-zinc-400">—</span>
-    <% end %>
+    <button
+      :if={ExcludedSender.peer_key(@peer) != ""}
+      type="button"
+      id={"exclude-sender-#{@communication.id}"}
+      phx-click="exclude_sender"
+      phx-value-id={@communication.id}
+      data-confirm={exclude_sender_confirm(@peer)}
+      phx-target={@target}
+      class="action-chip min-h-7 bg-white text-slate-700 focus-visible:outline-indigo-600"
+      aria-label={"Exclude sender #{@peer} from current and future reviews"}
+      title={exclude_sender_confirm(@peer)}
+    >
+      Exclude sender
+    </button>
     """
   end
 
-  def violation_controls(assigns) do
-    assigns = assign_new(assigns, :target, fn -> nil end)
+  attr :communication, :map, required: true
+  attr :target, :any, default: nil
+  attr :show_exclude_sender, :boolean, default: true
 
+  def violation_controls(assigns) do
     ~H"""
-    <div class="flex flex-wrap gap-1">
+    <div
+      role="group"
+      aria-label={"Review #{@communication.direction} #{@communication.channel} at #{format_timestamp(@communication.timestamp)}"}
+      class="flex flex-wrap items-center gap-1.5"
+    >
       <.violation_button communication={@communication} target={@target} />
       <.not_violation_button communication={@communication} target={@target} />
       <.exempt_button communication={@communication} target={@target} />
-      <.exclude_sender_button communication={@communication} target={@target} />
+      <.spam_button communication={@communication} target={@target} />
+      <.exclude_sender_button
+        :if={@show_exclude_sender}
+        communication={@communication}
+        target={@target}
+      />
     </div>
     """
   end
@@ -140,8 +145,6 @@ defmodule DncWatchdogWeb.CommunicationComponents do
   attr :id, :string, required: true
   attr :label, :string, required: true
   attr :active, :boolean, required: true
-  attr :class, :string, required: true
-  attr :inactive_class, :string, required: true
   attr :value, :string, required: true
   attr :comm_id, :integer, required: true
   attr :target, :any, default: nil
@@ -152,18 +155,20 @@ defmodule DncWatchdogWeb.CommunicationComponents do
     <button
       type="button"
       id={@id}
-      title={@title}
+      title={if @active, do: "Return this item to pending review", else: @title}
       phx-click="set_violation_status"
       phx-value-id={@comm_id}
-      phx-value-status={@value}
+      phx-value-status={if @active, do: "pending", else: @value}
       phx-target={@target}
       class={[
-        "rounded px-1.5 py-0.5 text-xs font-medium ring-1 whitespace-nowrap",
-        @active && @class,
-        !@active && @inactive_class
+        "min-h-7 rounded-md px-2 text-xs font-medium whitespace-nowrap ring-1 ring-inset focus-visible:outline-indigo-600",
+        !@active && @value == "violation" &&
+          "bg-indigo-50 text-indigo-700 ring-indigo-200 hover:bg-indigo-100",
+        (@active || @value != "violation") &&
+          "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"
       ]}
     >
-      {@label}
+      {if @active, do: "Mark pending", else: @label}
     </button>
     """
   end
@@ -226,18 +231,18 @@ defmodule DncWatchdogWeb.CommunicationComponents do
 
   def inbox_thread_list(assigns) do
     ~H"""
-    <div class="inbox-list" role="listbox" aria-label="Senders">
+    <div class="inbox-list" role="group" aria-label="Senders">
       <div class="inbox-list-header">
-        <span>Sender</span>
+        <span>Senders ({length(@groups)})</span>
         <button
           type="button"
           id="sort-inbox-communications"
           phx-click="sort"
           phx-value-key="communications"
           class="table-sort-button"
-          aria-sort={inbox_aria_sort(@sort_by, @sort_dir)}
+          aria-label={"Sort by communication count, currently #{inbox_aria_sort(@sort_by, @sort_dir)}"}
         >
-          Communications
+          Count
           <span :if={@sort_by == "communications"} aria-hidden="true">
             {if @sort_dir == :asc, do: "↑", else: "↓"}
           </span>
@@ -247,27 +252,32 @@ defmodule DncWatchdogWeb.CommunicationComponents do
         <button
           type="button"
           id={"inbox-thread-#{group.peer}"}
-          role="option"
-          aria-selected={@selected_peer == group.peer}
-          phx-click="select_thread"
+          aria-current={if @selected_peer == group.peer, do: "true"}
+          aria-controls="inbox-detail"
+          phx-click={JS.push("select_thread") |> JS.focus(to: "#inbox-detail-title")}
           phx-value-peer={group.peer}
           class={["inbox-thread", @selected_peer == group.peer && "inbox-thread-active"]}
         >
-          <div class="inbox-thread-main">
-            <p class="inbox-thread-title">{@group_title_fn.(group)}</p>
-            <p :if={show_peer_number?(group)} class="text-[11px] leading-4 text-slate-500">
+          <span class="inbox-thread-main">
+            <span class="inbox-thread-title block">{@group_title_fn.(group)}</span>
+            <span :if={show_peer_number?(group)} class="block text-[11px] leading-4 text-slate-500">
               {group.peer}
-            </p>
-            <p class="inbox-thread-preview">{preview_body(group.latest)}</p>
-          </div>
-          <div class="inbox-thread-meta">
-            <p class="inbox-thread-date">{inbox_date(group.latest.timestamp)}</p>
-            <span class="inbox-thread-count">{length(group.communications)}</span>
-            <p class="inbox-thread-damages">{Damages.format(Damages.total(group.communications))}</p>
-            <div class="mt-1 flex justify-end">
+            </span>
+            <span class="inbox-thread-preview">{preview_body(group.latest)}</span>
+          </span>
+          <span class="inbox-thread-meta">
+            <span class="inbox-thread-date">{inbox_date(group.latest.timestamp)}</span>
+            <span class="inbox-thread-count">
+              {length(group.communications)}<span class="sr-only"> communications</span>
+            </span>
+            <span :if={Damages.count(group.communications) > 0} class="inbox-thread-damages block">
+              {Damages.format(Damages.total(group.communications))}
+            </span>
+            <span class="mt-1 flex justify-end">
+              <span class="sr-only">Latest status:</span>
               <.violation_badge status={group.latest.violation_status} spam={group.latest.spam} />
-            </div>
-          </div>
+            </span>
+          </span>
         </button>
       <% end %>
     </div>
@@ -279,65 +289,96 @@ defmodule DncWatchdogWeb.CommunicationComponents do
   attr :target, :any, default: nil
 
   def inbox_thread_detail(assigns) do
+    messages = assigns.group.communications
+    first_per_case = Enum.uniq_by(messages, & &1.case_id)
+    # Grouping uses phone digits, which can combine different email addresses.
+    peer = ExcludedSender.peer_key_for(assigns.group.latest)
+    shared_peer? = peer != "" && Enum.all?(messages, &(ExcludedSender.peer_key_for(&1) == peer))
+
+    assigns =
+      assigns
+      |> assign(:shared_peer?, shared_peer?)
+      |> assign(:shared_case, if(length(first_per_case) == 1, do: assigns.group.latest.case))
+      |> assign(:case_links, MapSet.new(first_per_case, & &1.id))
+      |> assign(:violations, Damages.count(messages))
+
     ~H"""
-    <div class="inbox-detail">
+    <section id="inbox-detail" class="inbox-detail" aria-labelledby="inbox-detail-title">
       <div class="inbox-detail-header">
         <div class="min-w-0">
-          <h2 class="text-sm font-semibold text-slate-900">{@group_title_fn.(@group)}</h2>
-          <p :if={show_peer_number?(@group)} class="text-xs text-slate-500">{@group.peer}</p>
-          <p class="text-xs text-slate-500">
-            {length(@group.communications)} message{if length(@group.communications) == 1,
-              do: "",
-              else: "s"} · {Damages.format(Damages.total(@group.communications))} trial damages · latest {format_timestamp(
-              @group.latest.timestamp
-            )}
-          </p>
-        </div>
-        <%= if @group.latest.case do %>
-          <.link
-            navigate={~p"/cases/#{@group.latest.case}"}
-            class="text-xs font-medium text-brand hover:underline"
+          <h2
+            id="inbox-detail-title"
+            tabindex="-1"
+            aria-live="polite"
+            class="text-sm font-semibold text-slate-900"
           >
-            {Case.display_name(@group.latest.case)}
+            {@group_title_fn.(@group)}
+          </h2>
+          <p class="text-xs text-slate-600">
+            <span :if={show_peer_number?(@group)}>{@group.peer} · </span>
+            {length(@group.communications)} {if length(@group.communications) == 1,
+              do: "item",
+              else: "items"}
+            <span :if={@violations > 0}>· {Damages.format(@violations)} trial damages</span>
+          </p>
+          <.link
+            :if={@shared_case}
+            navigate={~p"/cases/#{@shared_case}"}
+            class="text-xs font-medium text-indigo-700 hover:underline"
+          >
+            Case #{@shared_case.id} · {Case.display_name(@shared_case)}
           </.link>
-        <% end %>
+        </div>
+        <button
+          type="button"
+          phx-click={JS.focus(to: ".inbox-thread-active")}
+          class="sr-only focus:not-sr-only focus:text-indigo-700"
+        >
+          Back to senders
+        </button>
+        <.exclude_sender_button
+          :if={@shared_peer?}
+          communication={@group.latest}
+          target={@target}
+        />
       </div>
       <div class="inbox-detail-body" id={"communications-inbox-#{@group.peer}"}>
         <%= for comm <- @group.communications do %>
           <article id={"comm-#{comm.id}"} class="inbox-message-card">
             <div class="inbox-message-meta">
-              <div class="flex flex-wrap items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 <.violation_badge status={comm.violation_status} spam={comm.spam} />
-                <span class="text-xs text-slate-500">
-                  {format_timestamp(comm.timestamp)} · {comm.channel} · {comm.direction} · {Damages.format_row(
-                    comm
-                  )}
+                <span>
+                  {format_timestamp(comm.timestamp)} · {comm.direction} {if comm.channel == "sms",
+                    do: "text",
+                    else: "call"}
                 </span>
+                <span :if={!@shared_peer?}>{ContactFilter.peer_for(comm)}</span>
+                <span :if={Damages.violation?(comm)}>{Damages.format_row(comm)}</span>
               </div>
-              <div class="flex flex-wrap gap-1">
-                <.spam_button communication={comm} target={@target} />
-                <.violation_button communication={comm} target={@target} />
-                <.not_violation_button communication={comm} target={@target} />
-                <.exempt_button communication={comm} target={@target} />
-                <.exclude_sender_button communication={comm} target={@target} />
-              </div>
-            </div>
-            <p class="inbox-message-body">{full_body(comm)}</p>
-            <%= if comm.case do %>
-              <p class="mt-2 text-xs text-slate-500">
-                Case:
+              <%= if !@shared_case && comm.case do %>
                 <.link
+                  :if={MapSet.member?(@case_links, comm.id)}
                   navigate={~p"/cases/#{comm.case}"}
-                  class="font-medium text-brand hover:underline"
+                  class="text-xs font-medium text-indigo-700 hover:underline"
                 >
-                  {Case.display_name(comm.case)}
+                  Case #{comm.case.id} · {Case.display_name(comm.case)}
                 </.link>
-              </p>
-            <% end %>
+                <span :if={!MapSet.member?(@case_links, comm.id)} class="text-xs text-slate-600">
+                  Case #{comm.case.id}
+                </span>
+              <% end %>
+            </div>
+            <p class="inbox-message-body mb-3">{full_body(comm)}</p>
+            <.violation_controls
+              communication={comm}
+              target={@target}
+              show_exclude_sender={!@shared_peer?}
+            />
           </article>
         <% end %>
       </div>
-    </div>
+    </section>
     """
   end
 
@@ -357,12 +398,12 @@ defmodule DncWatchdogWeb.CommunicationComponents do
       |> assign(:peer_counts, CommunicationCount.peer_counts(assigns.communications))
 
     ~H"""
-    <div class={[@class, @compact && "table-compact overflow-x-auto px-3 pb-2"]}>
-      <table id={"communications-#{@id_prefix}"} class="w-full min-w-[48rem]">
+    <div class={[@class, @compact && "table-compact content-card"]}>
+      <table id={"communications-#{@id_prefix}"} class="w-full table-fixed">
+        <caption class="sr-only">Messages and calls with review actions</caption>
         <thead>
           <tr>
-            <th>When</th>
-            <th aria-sort={@sortable && comms_aria_sort(@sort_by, @sort_dir)}>
+            <th class="md:w-1/4" aria-sort={@sortable && comms_aria_sort(@sort_by, @sort_dir)}>
               <%= if @sortable do %>
                 <button
                   type="button"
@@ -371,70 +412,56 @@ defmodule DncWatchdogWeb.CommunicationComponents do
                   phx-value-key="communications"
                   class="table-sort-button"
                 >
-                  Communications
+                  Sender · Count
                   <span :if={@sort_by == "communications"} aria-hidden="true">
                     {if @sort_dir == :asc, do: "↑", else: "↓"}
                   </span>
                 </button>
               <% else %>
-                Communications
+                Sender · Count
               <% end %>
             </th>
-            <th>Status</th>
-            <th>Amount</th>
-            <th>Triage</th>
-            <th>Case</th>
-            <th>From</th>
-            <th>Type</th>
-            <th>Message</th>
+            <th>Message or call</th>
+            <th class="md:w-1/3">Review</th>
           </tr>
         </thead>
         <tbody>
           <%= for comm <- @communications do %>
             <tr id={"comm-#{comm.id}"}>
-              <td>{format_timestamp(comm.timestamp)}</td>
-              <td>{Map.get(@peer_counts, CommunicationCount.peer_key(comm), 0)}</td>
-              <td><.violation_badge status={comm.violation_status} spam={comm.spam} /></td>
-              <td class="whitespace-nowrap">{Damages.format_row(comm)}</td>
+              <td class="[overflow-wrap:anywhere]">
+                {ContactFilter.peer_for(comm)}
+                <span class="badge-neutral">{Map.get(
+                  @peer_counts,
+                  CommunicationCount.peer_key(comm),
+                  0
+                )}</span>
+                <.link
+                  :if={match?(%Case{}, comm.case)}
+                  navigate={~p"/cases/#{comm.case}"}
+                  class="mt-1 block text-xs text-indigo-700 hover:underline"
+                >
+                  {Case.display_name(comm.case)}
+                </.link>
+              </td>
               <td>
-                <div class="flex flex-wrap gap-1">
-                  <.spam_button communication={comm} target={@target} />
-                  <.violation_button communication={comm} target={@target} />
-                  <.not_violation_button communication={comm} target={@target} />
-                  <.exempt_button communication={comm} target={@target} />
-                  <.exclude_sender_button communication={comm} target={@target} />
+                <p class="mb-1 text-xs text-slate-600">
+                  {format_timestamp(comm.timestamp)} · {comm.direction} {comm.channel}
+                </p>
+                <p class="inbox-message-body">{full_body(comm)}</p>
+              </td>
+              <td>
+                <div class="mb-2 flex flex-wrap items-center gap-2">
+                  <.violation_badge status={comm.violation_status} spam={comm.spam} />
+                  <span :if={Damages.violation?(comm)} class="text-xs">{Damages.format_row(comm)}</span>
                 </div>
+                <.violation_controls communication={comm} target={@target} />
               </td>
-              <td class="max-w-[10rem] truncate">
-                <%= if comm.case do %>
-                  <.link
-                    navigate={~p"/cases/#{comm.case}"}
-                    class="text-brand hover:underline"
-                    title={comm.case.company_name}
-                  >
-                    {Case.display_name(comm.case)}
-                  </.link>
-                <% else %>
-                  —
-                <% end %>
-              </td>
-              <td class="whitespace-nowrap">{comm.from_number}</td>
-              <td class="whitespace-nowrap text-zinc-500">{comm.channel} · {comm.direction}</td>
-              <td class="max-w-md whitespace-pre-wrap break-words text-sm">{full_body(comm)}</td>
             </tr>
           <% end %>
         </tbody>
         <tfoot>
           <tr>
-            <td>Total</td>
-            <td></td>
-            <td></td>
-            <td class="whitespace-nowrap">{Damages.format(@damages_total)}</td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
-            <td></td>
+            <td colspan="3">{Damages.format(@damages_total)} trial damages for shown items</td>
           </tr>
         </tfoot>
       </table>

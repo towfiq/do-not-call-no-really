@@ -1,111 +1,175 @@
 <.header>
-  Your profile
-  <:subtitle>
-    These details fill demand letters when a case does not override them. Import from your macOS Contacts Me card or enter them manually.
-  </:subtitle>
+  Settings
+  <:actions>
+    <nav aria-label="Browser setup" class="flex flex-wrap gap-2">
+      <a href="#safari-helper" class="btn-secondary-sm">Safari setup</a>
+      <a href="#chrome-helper" class="btn-secondary-sm">Chrome setup</a>
+    </nav>
+  </:actions>
 </.header>
 
-<div class="content-card mt-2 max-w-2xl">
-  <div class="content-card-body">
-    <.simple_form for={@form} id="claimant-profile-form" phx-change="validate" phx-submit="save">
-      <.input field={@form[:name]} type="text" label="Your name" />
-      <.input field={@form[:address]} type="textarea" label="Mailing address" rows="4" />
-      <.input field={@form[:phone]} type="text" label="Phone number" />
-      <.input field={@form[:email]} type="email" label="Email address" />
-      <.input field={@form[:dnc_registration_date]} type="date" label="DNC registration date" />
-      <.input field={@form[:small_claims_county]} type="text" label="Small claims county" />
-
-      <:actions>
-        <.button phx-disable-with="Saving...">Save profile</.button>
-        <.button type="button" phx-click="import_from_contacts" class="btn-secondary">
-          Import from Contacts
-        </.button>
-      </:actions>
-    </.simple_form>
-
-    <p class="mt-4 text-sm text-slate-600">
-      You can also set environment variables such as
-      <code class="rounded bg-slate-100 px-1">DNC_MY_ADDRESS</code>
-      and <code class="rounded bg-slate-100 px-1">DNC_MY_PHONE</code>
-      for CLI exports. Saved profile values take precedence over env vars in the web app.
-    </p>
-  </div>
-</div>
-
-<div class="content-card mt-6 max-w-2xl">
-  <div class="content-card-body">
-    <h2 class="text-lg font-semibold text-zinc-900">Chrome helper (USPS + eFileCA)</h2>
-    <p class="mt-2 text-sm text-slate-600">
-      USPS tracking pages often never hydrate in headless Chrome, so Refresh status opens
-      the same URL in your real browser. This unpacked extension reads the finished page
-      and posts it back to this local app. Only a tracking number you just clicked Refresh
-      for is accepted. The same extension also opens
-      <a href="https://california.tylertech.cloud/OfsEfsp/ui/landing" class="text-brand underline">
-        eFileCA
-      </a>
-      from a case — sign in there with your Tyler Technologies account — and fills the
-      new-case wizard up to review. It never clicks Submit.
-    </p>
-    <ol class="mt-4 list-decimal space-y-2 pl-5 text-sm text-slate-700">
-      <li>Open <code class="rounded bg-slate-100 px-1">chrome://extensions</code></li>
-      <li>Turn on Developer mode</li>
-      <li>Click Load unpacked and choose this folder:</li>
-    </ol>
-    <p class="mt-3 break-all rounded-lg bg-slate-100 px-3 py-2 font-mono text-sm text-slate-800">
-      {@chrome_extension_dir}
-    </p>
-    <p class="mt-4 text-sm text-slate-600">
-      After installing or updating files, click Reload on the extension card, then reload
-      this app. You should see “Browser helper connected” on a case. Click Refresh status
-      for USPS, or Fill eFileCA form on a case; keep the helper tab open until the work
-      finishes. After a reload, Chrome may ask you to allow access to tylertech.cloud —
-      grant it.
-    </p>
-  </div>
-</div>
-
-<div class="content-card mt-6 max-w-2xl">
-  <div class="content-card-body">
-    <h2 class="text-lg font-semibold text-zinc-900">Safari helper (USPS + eFileCA)</h2>
-    <p class="mt-2 text-sm text-slate-600">
-      Safari installs this helper when you open its Mac app. Settings → Extensions has no
-      separate installer, and the extension stays off that list until the app has been opened.
-      It is named <strong>DNC Watchdog Helper</strong>.
-    </p>
-    <p class="mt-3 break-all rounded-lg bg-slate-100 px-3 py-2 font-mono text-sm text-slate-800">
-      {@safari_helper_app}
-    </p>
-    <ol class="mt-4 list-decimal space-y-2 pl-5 text-sm text-slate-700">
-      <li>
-        Click <strong>Install in Safari</strong>. macOS may ask you to open the app the first time.
-      </li>
-      <li>
-        In the helper window, click <strong>Quit and Open Safari Extensions Preferences…</strong>.
-      </li>
-      <li>Turn on DNC Watchdog Helper.</li>
-      <li>
-        Allow <code class="rounded bg-slate-100 px-1">tools.usps.com</code>, <code class="rounded bg-slate-100 px-1">usps.com</code>, <code class="rounded bg-slate-100 px-1">california.tylertech.cloud</code>, <code class="rounded bg-slate-100 px-1">127.0.0.1</code>, and <code class="rounded bg-slate-100 px-1">localhost</code>.
-      </li>
-      <li>
-        Reload this app in that same Safari window. A case should say “Browser helper connected”.
-      </li>
-    </ol>
-    <p class="mt-4 text-sm text-slate-600">
-      If the extension is still missing from that list, turn on Safari → Settings → Advanced → <strong>Show features for web developers</strong>, then choose <strong>Develop → Allow Unsigned Extensions</strong>, and click Install in Safari again.
-      Safari forgets Allow Unsigned Extensions every time it quits.
-    </p>
-    <div class="mt-4 flex flex-wrap gap-2">
-      <.button type="button" phx-click="open_safari_helper">Install in Safari</.button>
-      <.button type="button" phx-click="open_safari_xcode" class="btn-secondary">
-        Open in Xcode
-      </.button>
+<div class="grid items-start gap-5 xl:grid-cols-2">
+  <section class="content-card" aria-labelledby="profile-heading">
+    <div class="content-card-header">
+      <h2 id="profile-heading" class="content-card-title">Your profile</h2>
+      <button
+        type="button"
+        class="btn-secondary-sm"
+        phx-click="import_from_contacts"
+        phx-disable-with="Importing…"
+        data-confirm="Save contact details from your macOS Me card? This replaces your contact details and discards unsaved edits."
+      >
+        Import from Contacts
+      </button>
     </div>
-    <p class="mt-4 text-sm text-slate-600">
-      After helper scripts change, run
-      <code class="rounded bg-slate-100 px-1">mix dnc.build_safari_helper</code>
-      (or Run
-      <code class="rounded bg-slate-100 px-1">{Path.basename(@safari_xcode_project)}</code>
-      from Xcode), quit Safari with Cmd+Q, and install again.
-    </p>
-  </div>
+    <div class="content-card-body space-y-4">
+      <p class="text-sm text-slate-600">
+        Demand letters use these details unless you override them on a case.
+      </p>
+      <.form
+        for={@form}
+        id="claimant-profile-form"
+        phx-change="validate"
+        phx-submit="save"
+        class="space-y-4"
+      >
+        <.input field={@form[:name]} label="Your name" autocomplete="name" />
+        <.input
+          field={@form[:address]}
+          type="textarea"
+          label="Mailing address"
+          autocomplete="street-address"
+          rows="3"
+        />
+        <div class="grid gap-4 sm:grid-cols-2">
+          <.input field={@form[:phone]} type="tel" label="Phone number" autocomplete="tel" />
+          <.input field={@form[:email]} type="email" label="Email address" autocomplete="email" />
+          <.input field={@form[:dnc_registration_date]} type="date" label="DNC registration date" />
+          <.input field={@form[:small_claims_county]} label="Small claims county" />
+        </div>
+        <.button type="submit" phx-disable-with="Saving…">Save profile</.button>
+      </.form>
+      <details class="border-t border-slate-100 pt-3 text-sm text-slate-600">
+        <summary class="cursor-pointer font-medium text-indigo-700">Command-line exports</summary>
+        <p class="mt-2">
+          For CLI exports, set environment variables such as <code>DNC_MY_ADDRESS</code>
+          and <code>DNC_MY_PHONE</code>. Saved profile values take priority in the web app.
+        </p>
+      </details>
+    </div>
+  </section>
+
+  <section class="content-card text-sm text-slate-700" aria-labelledby="browser-heading">
+    <div class="content-card-header">
+      <div>
+        <h2 id="browser-heading" class="content-card-title">Browser helper</h2>
+        <p class="content-card-subtitle">
+          Set up the browser you use for USPS tracking and eFileCA.
+        </p>
+      </div>
+    </div>
+
+    <section
+      id="safari-helper"
+      tabindex="-1"
+      aria-labelledby="safari-heading"
+      class="content-card-body scroll-mt-4 space-y-3 target:bg-indigo-50/50"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="safari-heading" class="content-card-title">Safari helper</h3>
+        <.button type="button" phx-click="open_safari_helper" phx-disable-with="Opening…">
+          Install in Safari
+        </.button>
+      </div>
+      <ol class="list-decimal space-y-1.5 pl-5">
+        <li>Click <strong>Install in Safari</strong> and allow macOS to open the helper app.</li>
+        <li>
+          Choose <strong>Quit and Open Safari Extensions Preferences…</strong>,
+          then enable <strong>DNC Watchdog Helper</strong>.
+        </li>
+        <li class="break-words">
+          Allow access to <code>tools.usps.com</code>, <code>usps.com</code>, <code>california.tylertech.cloud</code>,
+          <code>127.0.0.1</code>
+          and <code>localhost</code>.
+        </li>
+      </ol>
+      <details class="break-words text-slate-600">
+        <summary class="cursor-pointer font-medium text-indigo-700">
+          Missing extension or updating the Safari helper?
+        </summary>
+        <div class="mt-2 space-y-3">
+          <p>
+            Safari lists the extension only after you open the Mac app: <code class="break-all">{@safari_helper_app}</code>.
+          </p>
+          <p>
+            If it’s still missing, enable <strong>Show features for web developers</strong>
+            in Safari → Settings → Advanced. Choose
+            <strong>Develop → Allow Unsigned Extensions</strong>
+            and install again. Safari resets this setting every time it quits.
+          </p>
+          <p>
+            After script changes, run <code>mix dnc.build_safari_helper</code>
+            or run <code>{Path.basename(@safari_xcode_project)}</code>
+            in Xcode. Quit Safari with <kbd>Cmd+Q</kbd>, then install again.
+          </p>
+          <button type="button" phx-click="open_safari_xcode" class="btn-secondary-sm">
+            Open in Xcode
+          </button>
+        </div>
+      </details>
+    </section>
+
+    <section
+      id="chrome-helper"
+      tabindex="-1"
+      aria-labelledby="chrome-heading"
+      class="content-card-body scroll-mt-4 space-y-3 border-t border-slate-100 target:bg-indigo-50/50"
+    >
+      <h3 id="chrome-heading" class="content-card-title">Chrome helper</h3>
+      <ol class="list-decimal space-y-1.5 pl-5">
+        <li>
+          Open <code>chrome://extensions</code> and turn on <strong>Developer mode</strong>.
+        </li>
+        <li>
+          Click <strong>Load unpacked</strong>
+          and select this folder:
+          <code class="mt-1 block select-all break-all rounded-lg bg-slate-100 px-3 py-2 text-xs">
+            {@chrome_extension_dir}
+          </code>
+        </li>
+        <li>
+          After installing or updating, click <strong>Reload</strong> on the extension card.
+          Allow access to <code>tylertech.cloud</code> if prompted.
+        </li>
+      </ol>
+    </section>
+
+    <div class="content-card-body space-y-2 border-t border-slate-100 bg-slate-50">
+      <h3 class="content-card-title">Check the connection</h3>
+      <p>
+        Reload this app in the same browser window. Open a case and look for <strong>Browser helper connected</strong>. Keep the helper tab open until it finishes.
+      </p>
+      <details>
+        <summary class="cursor-pointer font-medium text-indigo-700">
+          Using USPS and eFileCA
+        </summary>
+        <p class="mt-2">
+          <strong>Refresh status</strong> opens USPS in your browser and sends the loaded page
+          back to this local app. The app accepts only the tracking number you just requested.
+        </p>
+        <p class="mt-2">
+          Choose <strong>Fill eFileCA form</strong>
+          and sign in to
+          <a
+            href="https://california.tylertech.cloud/OfsEfsp/ui/landing"
+            class="text-indigo-700 underline"
+          >
+            eFileCA
+          </a>
+          with your Tyler Technologies account. The helper fills the new case up to review.
+          It never clicks Submit.
+        </p>
+      </details>
+    </div>
+  </section>
 </div>

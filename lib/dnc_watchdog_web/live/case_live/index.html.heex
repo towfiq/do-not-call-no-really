@@ -2,16 +2,15 @@
   Cases
   <:subtitle>
     <%= if @search_query != "" do %>
-      {@filtered_count} matching “{@search_query}” · {Damages.format(@damages_total)} trial damages
+      {@filtered_count} matching “{@search_query}” across all cases
     <% else %>
-      {@filtered_count} shown of {@total_count} with at least one violation · {Damages.format(
-        @damages_total
-      )} trial damages
+      {@filtered_count} of {@total_count} cases {unless @include_unmarked,
+        do: "with marked violations"}
     <% end %>
   </:subtitle>
   <:actions>
-    <.link patch={~p"/cases/new"}>
-      <.button>New Case</.button>
+    <.link patch={~p"/cases/new?#{@index_params}"} class="btn-primary gap-1.5">
+      <.icon name="hero-plus" class="h-4 w-4" /> New Case
     </.link>
   </:actions>
 </.header>
@@ -25,13 +24,35 @@
     />
     <.min_communications_filter min_comms={@min_comms} />
   </div>
-  <.workflow_phase_filters workflow_phase={@workflow_phase} />
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <.workflow_phase_filters workflow_phase={@workflow_phase} />
+    <label :if={@search_query == ""} class="filter-checkbox">
+      <input type="checkbox" phx-click="include_unmarked" checked={@include_unmarked} />
+      Include cases without violations
+    </label>
+    <.link
+      :if={@index_path != ~p"/cases"}
+      patch={~p"/cases"}
+      class="text-sm font-medium text-indigo-700 hover:underline"
+    >Reset filters</.link>
+  </div>
+</div>
+
+<div :if={@filtered_count == 0} class="empty-state mt-4 py-8">
+  <%= if @index_path == ~p"/cases" do %>
+    <p class="font-semibold text-slate-900">No cases with marked violations yet.</p>
+    <p class="mt-1">Mark a violation in Messages or include cases without violations above.</p>
+    <.link navigate={~p"/communications"} class="btn-secondary mt-3">Review messages</.link>
+  <% else %>
+    <p class="font-semibold text-slate-900">No cases match these filters.</p>
+    <p class="mt-1">Try another search or reset the filters above.</p>
+  <% end %>
 </div>
 
 <.table
+  :if={@filtered_count > 0}
   id="cases"
   rows={@streams.cases}
-  row_click={fn {_id, case} -> JS.navigate(~p"/cases/#{case}") end}
   sort_by={@sort_by}
   sort_dir={@sort_dir}
   footer_cells={[
@@ -39,47 +60,62 @@
     @communications_total,
     Damages.format(@damages_total),
     "",
-    "",
     ""
   ]}
 >
   <:col :let={{_id, case}} label="Defendant">
-    {DncWatchdog.Enforcement.Case.display_name(case)}
+    <.link navigate={~p"/cases/#{case}"} class="font-semibold text-indigo-700 hover:underline">
+      {Case.display_name(case)}
+    </.link>
+    <span class="block text-xs text-slate-500">Case #{case.id}</span>
   </:col>
   <:col :let={{_id, case}} label="Communications" sort_key="communications">
     {length(case.communications)}
   </:col>
-  <:col :let={{_id, case}} label="Damages">{Damages.format(Damages.for_case(case))}</:col>
-  <:col :let={{_id, case}} label="Status">
-    <span class="status-pill">{case.status}</span>
-  </:col>
-  <:col :let={{_id, case}} label="Workflow step">
-    <span class="capitalize">{String.replace(case.workflow_step || "", "_", " ")}</span>
+  <:col :let={{_id, case}} label="Trial damages">{Damages.format(Damages.for_case(case))}</:col>
+  <:col :let={{_id, case}} label="Stage">
+    <span class="status-pill">{Phoenix.Naming.humanize(case.workflow_step)}</span>
+    <span
+      :if={case.status != case.workflow_step}
+      class="mt-1 block text-xs capitalize text-slate-500"
+    >{String.replace(case.status, "_", " ")}</span>
   </:col>
   <:col :let={{_id, case}} label="Mail">
     <%= if case.mail_tracking_number not in [nil, ""] do %>
-      <.mail_delivery_badge status={case.mail_delivery_status || "pending"} />
+      <.link navigate={~p"/cases/#{case}?section=mail"} title="Open mail tracking">
+        <.mail_delivery_badge status={case.mail_delivery_status || "pending"} />
+      </.link>
     <% else %>
       <span class="text-zinc-400">—</span>
     <% end %>
   </:col>
   <:action :let={{_id, case}}>
-    <div class="sr-only">
-      <.link navigate={~p"/cases/#{case}"}>Show</.link>
-    </div>
-    <.link patch={~p"/cases/#{case}/edit"}>Edit</.link>
-  </:action>
-  <:action :let={{id, case}}>
     <.link
-      phx-click={JS.push("delete", value: %{id: case.id}) |> hide("##{id}")}
-      data-confirm="Are you sure?"
+      patch={~p"/cases/#{case}/edit?#{@index_params}"}
+      aria-label={"Edit #{Case.display_name(case)}"}
+    >Edit</.link>
+  </:action>
+  <:action :let={{_id, case}}>
+    <button
+      type="button"
+      class="text-rose-700 hover:underline"
+      phx-click="delete"
+      phx-value-id={case.id}
+      aria-label={"Delete #{Case.display_name(case)}"}
+      data-confirm={"Permanently delete case ##{case.id} (#{Case.display_name(case)})? This cannot be undone."}
     >
       Delete
-    </.link>
+    </button>
   </:action>
 </.table>
 
-<.modal :if={@live_action in [:new, :edit]} id="case-modal" show on_cancel={JS.patch(@index_path)}>
+<.modal
+  :if={@live_action in [:new, :edit]}
+  id="case-modal"
+  label={@page_title}
+  show
+  on_cancel={JS.patch(@index_path)}
+>
   <.live_component
     module={DncWatchdogWeb.CaseLive.FormComponent}
     id={@case.id || :new}

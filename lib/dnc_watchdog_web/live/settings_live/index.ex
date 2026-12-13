@@ -10,7 +10,7 @@ defmodule DncWatchdogWeb.SettingsLive.Index do
 
     {:ok,
      socket
-     |> assign(:page_title, "Your profile")
+     |> assign(:page_title, "Settings")
      |> assign(:profile, profile)
      |> assign(:chrome_extension_dir, Enforcement.chrome_extension_dir())
      |> assign(:safari_helper_app, Enforcement.safari_helper_app())

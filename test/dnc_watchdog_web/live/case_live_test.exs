@@ -8,15 +8,13 @@ defmodule DncWatchdogWeb.CaseLiveTest do
     status: "new",
     company_name: "some company_name",
     workflow_step: "intake",
-    notes: "some notes",
-    letter_draft: "some letter_draft"
+    notes: "some notes"
   }
   @update_attrs %{
     status: "investigating",
     company_name: "some updated company_name",
     workflow_step: "triage",
-    notes: "some updated notes",
-    letter_draft: "some updated letter_draft"
+    notes: "some updated notes"
   }
   @invalid_attrs %{status: "new", company_name: nil, workflow_step: "intake"}
 
@@ -52,15 +50,37 @@ defmodule DncWatchdogWeb.CaseLiveTest do
              |> form("#case-form", case: @invalid_attrs)
              |> render_change() =~ "can&#39;t be blank"
 
-      assert index_live
-             |> form("#case-form", case: create_attrs)
-             |> render_submit()
+      {:ok, view, html} =
+        index_live
+        |> form("#case-form", case: create_attrs)
+        |> render_submit()
+        |> follow_redirect(conn)
 
-      assert_patch(index_live, ~p"/cases")
-
-      html = render(index_live)
       assert html =~ "Case created successfully"
-      refute html =~ "Brand New Case Co"
+      assert has_element?(view, "h1", "Brand New Case Co")
+      assert has_element?(view, "#case-overview:not([hidden])")
+    end
+
+    test "unmarked cases can be found and edited without losing list filters", %{conn: conn} do
+      draft = case_fixture(%{company_name: "Unmarked Co"})
+      {:ok, view, _} = live(conn, ~p"/cases?workflow=triage")
+      refute has_element?(view, "#cases-#{draft.id}")
+      view |> element("input[phx-click=include_unmarked]") |> render_click()
+      assert has_element?(view, "#cases-#{draft.id}", "Unmarked Co")
+
+      view |> element("#cases-#{draft.id} a", "Edit") |> render_click()
+      view |> element("#case-form a", "Cancel") |> render_click()
+      assert has_element?(view, "input[phx-click=include_unmarked][checked]")
+      assert has_element?(view, "button.segmented-item-active", "Triage")
+      view |> element("a", "Reset filters") |> render_click()
+      refute has_element?(view, "#cases-#{draft.id}")
+    end
+
+    test "empty search explains recovery", %{conn: conn, case: case} do
+      {:ok, view, html} = live(conn, ~p"/cases?q=no-match-here")
+      assert html =~ "No cases match"
+      view |> element("a", "Reset filters") |> render_click()
+      assert has_element?(view, "#cases-#{case.id}")
     end
 
     test "updates case in listing", %{conn: conn, case: case} do
@@ -89,7 +109,10 @@ defmodule DncWatchdogWeb.CaseLiveTest do
     test "deletes case in listing", %{conn: conn, case: case} do
       {:ok, index_live, _html} = live(conn, ~p"/cases")
 
-      assert index_live |> element("#cases-#{case.id} a", "Delete") |> render_click()
+      assert index_live
+             |> element("#cases-#{case.id} button[data-confirm]", "Delete")
+             |> render_click()
+
       refute has_element?(index_live, "#cases-#{case.id}")
     end
 
@@ -210,6 +233,92 @@ defmodule DncWatchdogWeb.CaseLiveTest do
 
       assert html =~ "Show Case"
       assert html =~ case.status
+    end
+
+    test "checklist opens a focused section and editing returns there", %{conn: conn, case: case} do
+      {:ok, view, _} = live(conn, ~p"/cases/#{case}")
+      assert has_element?(view, "nav[aria-label=Main] a[aria-current=page]", "Cases")
+      assert has_element?(view, "#case-overview:not([hidden])")
+      view |> element("#case-overview a", "Letter draft") |> render_click()
+      assert_patch(view, ~p"/cases/#{case}?section=letter")
+      assert has_element?(view, "#case-overview[hidden]")
+      assert has_element?(view, "#case-letter:not([hidden]) #letter-draft-form")
+      view |> element("a", "Edit case") |> render_click()
+      refute has_element?(view, "#case-form textarea[name='case[letter_draft]']")
+      view |> element("#case-form a", "Cancel") |> render_click()
+      assert_patch(view, ~p"/cases/#{case}?section=letter")
+      assert has_element?(view, "#case-letter:not([hidden])")
+      assert has_element?(view, "#mail-tracking-section[phx-hook=UspsHelper]")
+    end
+
+    test "review updates the next task, filing actions and damages immediately", %{conn: conn} do
+      case = case_fixture(%{workflow_step: "evidence_review"})
+      msg = communication_fixture(%{case_id: case.id, violation_status: "pending"})
+      {:ok, view, _} = live(conn, ~p"/cases/#{case}")
+      refute has_element?(view, "#advance-workflow")
+      view |> element("#next-task", "Review messages") |> render_click()
+      assert has_element?(view, "#case-messages:not([hidden])")
+      assert has_element?(view, "button[phx-click=generate_court_filing][disabled]")
+      view |> element("#spam-#{msg.id}") |> render_click()
+      assert DncWatchdog.Enforcement.get_communication!(msg.id).spam
+      view |> element("#spam-#{msg.id}") |> render_click()
+      view |> element("#violation-#{msg.id}") |> render_click()
+      assert has_element?(view, "#next-task", "Add defendant address")
+      assert has_element?(view, "header", "$1,500.00 trial damages")
+      view |> element("a[aria-controls=case-filing]") |> render_click()
+      assert has_element?(view, "#case-filing:not([hidden])", "Recommended")
+      refute has_element?(view, "button[phx-click=generate_court_filing][disabled]")
+      view |> element("button[phx-click=generate_court_filing]") |> render_click()
+      assert has_element?(view, "#case-filing a[href$='court_filing.pdf']")
+    end
+
+    test "filing record is required before marking filed and advance needs confirmation", %{
+      conn: conn
+    } do
+      case = case_fixture(%{workflow_step: "ready_to_file"})
+      {:ok, view, _} = live(conn, ~p"/cases/#{case}")
+      view |> element("#next-task", "Record court filing") |> render_click()
+      assert has_element?(view, "#case-filing:not([hidden])")
+      refute has_element?(view, "#advance-workflow")
+
+      view
+      |> form("#court-filing-form",
+        court_filing: %{filed_at: "2026-10-01", venue: "small_claims", amount: "1500"}
+      )
+      |> render_submit()
+
+      assert has_element?(view, "#advance-workflow[data-confirm]", "Mark as filed")
+      assert DncWatchdog.Enforcement.get_case!(case.id).workflow_step == "ready_to_file"
+    end
+
+    test "unknown section falls back to overview and closed cases have no advance button", %{
+      conn: conn
+    } do
+      closed = case_fixture(%{workflow_step: "archived", status: "closed"})
+      {:ok, view, _} = live(conn, ~p"/cases/#{closed}?section=nonsense")
+      assert has_element?(view, "#case-overview:not([hidden])")
+      refute has_element?(view, "#advance-workflow")
+    end
+
+    test "selected evidence survives a section change and can be removed before saving", %{
+      conn: conn,
+      case: case
+    } do
+      {:ok, view, _} = live(conn, ~p"/cases/#{case}?section=evidence")
+      assert has_element?(view, "#evidence-upload-form button[disabled]")
+
+      file =
+        file_input(view, "#evidence-upload-form", :evidence, [
+          %{name: "screenshot.png", content: "test image", type: "image/png"}
+        ])
+
+      assert render_upload(file, "screenshot.png") =~ "screenshot.png"
+      refute has_element?(view, "#evidence-upload-form button[disabled]")
+      view |> element("a[aria-controls=case-letter]") |> render_click()
+      view |> element("a[aria-controls=case-evidence]") |> render_click()
+      assert has_element?(view, "#case-evidence:not([hidden])", "screenshot.png")
+      view |> element("button[phx-click=cancel_evidence]") |> render_click()
+      assert has_element?(view, "#evidence-upload-form button[disabled]")
     end
 
     test "offers a Safari reinstall when the browser helper is missing", %{
@@ -339,7 +448,8 @@ defmodule DncWatchdogWeb.CaseLiveTest do
     test "advances workflow step", %{conn: conn, case: case} do
       {:ok, view, _html} = live(conn, ~p"/cases/#{case}")
 
-      view |> element("button", "Advance workflow") |> render_click()
+      view |> element("#advance-workflow", "Move to triage") |> render_click()
+      assert has_element?(view, "#advance-workflow", "Move to evidence review")
 
       updated = DncWatchdog.Enforcement.get_case!(case.id)
       assert updated.workflow_step == "triage"
@@ -356,7 +466,7 @@ defmodule DncWatchdogWeb.CaseLiveTest do
       html = render(view)
       assert html =~ "Case marked as settled"
       refute html =~ "Mark as settled"
-      refute html =~ "Advance workflow"
+      refute has_element?(view, "#advance-workflow")
 
       updated = DncWatchdog.Enforcement.get_case!(case.id)
       assert updated.workflow_step == "settled"
@@ -391,11 +501,21 @@ defmodule DncWatchdogWeb.CaseLiveTest do
 
       draft = "Updated demand letter body with edits."
 
+      view |> element("a[aria-controls=case-letter]") |> render_click()
+      view |> form("#letter-draft-form", letter_draft: %{body: draft}) |> render_change()
+      view |> element("a[aria-controls=case-mail]") |> render_click()
+      assert has_element?(view, "a[aria-controls=case-letter]", "Unsaved")
+      view |> element("a[aria-controls=case-letter]") |> render_click()
+      assert has_element?(view, "#letter_draft_body", draft)
+      refute has_element?(view, "#case-letter a[href$='letter.pdf']")
+
       view
       |> form("#letter-draft-form", letter_draft: %{body: draft})
       |> render_submit()
 
       html = render(view)
+      assert has_element?(view, "#case-letter a[href$='letter.pdf']")
+      refute has_element?(view, "a[aria-controls=case-letter]", "Unsaved")
       assert html =~ "Letter draft saved. Workflow moved to draft review."
       assert html =~ draft
 
